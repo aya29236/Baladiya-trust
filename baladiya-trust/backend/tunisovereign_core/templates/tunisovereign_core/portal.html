@@ -329,7 +329,8 @@
         });
         const intent = res.parsed_intent || {};
         const tx = (res.zk_receipt && res.zk_receipt.tx_hash) ? res.zk_receipt.tx_hash.slice(0, 18) + "..." : "N/A";
-        const answer = res.llm_reasoning || res.final_explanation;
+        const rawAnswer = res.llm_reasoning || res.final_explanation || "";
+        const answer = rawAnswer.replace(/\*\*/g, "");
         out.replaceChildren();
         const ansEl = document.createElement("div");
         ansEl.textContent = answer;
