@@ -16,6 +16,7 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import include, path
+from django.views.generic import TemplateView
 from tunisovereign_core.api_proposal_clustering import SimilarProposalsView
 from tunisovereign_core.api_proposal_reviews import proposal_similarity_review
 
@@ -62,6 +63,11 @@ router.register(
 )
 
 urlpatterns = [
+    path(
+        "",
+        TemplateView.as_view(template_name="tunisovereign_core/portal.html"),
+        name="portal",
+    ),
     path("admin/", admin.site.urls),
 
     path(

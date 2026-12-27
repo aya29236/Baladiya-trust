@@ -1,0 +1,407 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Baladiya-Trust — Citizen &amp; Auditor Portal</title>
+  <link rel="stylesheet" href="{% static 'tunisovereign_core/portal.css' %}" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Baladiya-Trust Portal</h1>
+        <div class="muted">Citizen (<code>COOP_MEMBER</code>) &amp; Municipal Auditor (<code>REGIONAL_AUDITOR</code>) Interface</div>
+      </div>
+      <div id="user-bar" class="row-inline hidden">
+        <span id="user-badge" class="muted"></span>
+        <button type="button" class="secondary" onclick="logout()">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="status-msg" class="status-box hidden"></div>
+
+    <!-- LOGIN -->
+    <section id="login-section" class="card" style="max-width: 420px; margin: 24px auto;">
+      <h2>Sign In</h2>
+      <p class="muted">Sign in with your Citizen or Municipal Auditor account (e.g. <code>citizen_ali</code> or <code>auditor_sbeitla</code>).</p>
+      <form onsubmit="handleLogin(event)">
+        <label for="username">Username</label>
+        <input id="username" type="text" required placeholder="citizen_ali" />
+        <label for="password">Password</label>
+        <input id="password" type="password" required placeholder="••••••••" />
+        <button type="submit">Sign In</button>
+      </form>
+    </section>
+
+    <!-- CITIZEN WORKSPACE -->
+    <main id="citizen-section" class="hidden">
+      <div class="grid">
+        <section class="card">
+          <h2>My Proposals</h2>
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Title</th><th>Location</th><th>Status</th></tr>
+            </thead>
+            <tbody id="citizen-proposals-body"></tbody>
+          </table>
+        </section>
+
+        <section class="card">
+          <h2>Submit New Proposal</h2>
+          <form onsubmit="submitProposal(event)">
+            <label for="prop-title">Title</label>
+            <input id="prop-title" type="text" required placeholder="Public LED lighting in Hay Ezzouhour" />
+            <label for="prop-location">Neighborhood / Location</label>
+            <input id="prop-location" type="text" placeholder="Hay Ezzouhour, Sbeitla" />
+            <label for="prop-desc">Description</label>
+            <textarea id="prop-desc" rows="2" required placeholder="Describe the municipal need..."></textarea>
+            <button type="submit">Submit Proposal</button>
+          </form>
+        </section>
+      </div>
+
+      <div class="grid">
+        <section class="card">
+          <h2>Darja Assistant Request</h2>
+          <form onsubmit="submitDarja(event)">
+            <label for="darja-text">Message (Darja / Arabizi / French)</label>
+            <textarea id="darja-text" rows="2" required placeholder="Nhebou nzidou dhaw LED fil houma fi Sbeitla..."></textarea>
+            <button type="submit">Send Darja Request</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>Quadratic Vote</h2>
+          <form onsubmit="submitVote(event)">
+            <label for="vote-proposal-id">Approved Proposal ID</label>
+            <input id="vote-proposal-id" type="number" min="1" value="1" required />
+            <label for="vote-amount">Votes (1–10) &middot; Cost: <span id="vote-cost">16</span> credits</label>
+            <input id="vote-amount" type="number" min="1" max="10" value="4" oninput="document.getElementById('vote-cost').textContent = (this.value * this.value) || 0" required />
+            <button type="submit">Cast Quadratic Vote</button>
+          </form>
+        </section>
+      </div>
+
+      <section class="card">
+        <h2>Report Field Inspection</h2>
+        <form onsubmit="submitInspection(event)">
+          <div class="grid">
+            <div>
+              <label for="insp-milestone">Milestone ID</label>
+              <input id="insp-milestone" type="number" min="1" value="1" required />
+            </div>
+            <div>
+              <label for="insp-progress">Observed Progress (%)</label>
+              <input id="insp-progress" type="number" min="0" max="100" step="0.1" value="45" required />
+            </div>
+            <div>
+              <label for="insp-lat">Latitude</label>
+              <input id="insp-lat" type="number" step="0.000001" value="35.237000" required />
+            </div>
+            <div>
+              <label for="insp-lon">Longitude</label>
+              <input id="insp-lon" type="number" step="0.000001" value="9.120000" required />
+            </div>
+          </div>
+          <label for="insp-desc">Field Observation</label>
+          <input id="insp-desc" type="text" required placeholder="Pole installation underway near primary school." />
+          <button type="submit">Submit Inspection</button>
+        </form>
+      </section>
+    </main>
+
+    <!-- AUDITOR WORKSPACE -->
+    <main id="auditor-section" class="hidden">
+      <div class="grid">
+        <section class="card">
+          <h2>Municipal Proposals</h2>
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Title</th><th>Author</th><th>Status</th><th>Action</th></tr>
+            </thead>
+            <tbody id="auditor-proposals-body"></tbody>
+          </table>
+          <div id="similar-output" class="muted" style="margin-top: 10px;"></div>
+        </section>
+
+        <section class="card">
+          <h2>Citizen Inspections</h2>
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Milestone</th><th>Progress</th><th>Observation</th></tr>
+            </thead>
+            <tbody id="auditor-inspections-body"></tbody>
+          </table>
+        </section>
+      </div>
+
+      <div class="grid">
+        <section class="card">
+          <h2>Review Inspection</h2>
+          <form onsubmit="reviewInspection(event)">
+            <label for="rev-insp-id">Inspection ID</label>
+            <input id="rev-insp-id" type="number" min="1" value="1" required />
+            <label for="rev-decision">Decision</label>
+            <select id="rev-decision">
+              <option value="VALIDATED">VALIDATED</option>
+              <option value="REJECTED">REJECTED</option>
+            </select>
+            <label for="rev-comment">Audit Comment (min 10 chars)</label>
+            <input id="rev-comment" type="text" minlength="10" required placeholder="Field evidence verified on site." />
+            <button type="submit">Submit Review</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>Validate Milestone</h2>
+          <form onsubmit="validateMilestone(event)">
+            <label for="val-milestone-id">Milestone ID</label>
+            <input id="val-milestone-id" type="number" min="1" value="1" required />
+            <label for="val-insp-id">Validated Inspection ID</label>
+            <input id="val-insp-id" type="number" min="1" value="1" required />
+            <label for="val-comment">Validation Comment (min 10 chars)</label>
+            <input id="val-comment" type="text" minlength="10" required placeholder="Milestone requirements satisfied." />
+            <button type="submit">Validate Milestone</button>
+          </form>
+        </section>
+      </div>
+
+      <section class="card">
+        <h2>Detected ML Anomalies</h2>
+        <table>
+          <thead>
+            <tr><th>Type</th><th>Severity</th><th>Lag %</th><th>Geo Drift (km)</th><th>Detected</th></tr>
+          </thead>
+          <tbody id="auditor-anomalies-body"></tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const TOKEN_KEY = "baladiya_portal_access";
+
+    function showStatus(text) {
+      const box = document.getElementById("status-msg");
+      box.textContent = text;
+      box.classList.remove("hidden");
+    }
+
+    function clearStatus() {
+      document.getElementById("status-msg").classList.add("hidden");
+    }
+
+    async function apiFetch(url, options = {}) {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+      if (token) headers["Authorization"] = "Bearer " + token;
+      const resp = await fetch(url, { ...options, headers });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.detail || JSON.stringify(data));
+      }
+      return data;
+    }
+
+    async function handleLogin(event) {
+      event.preventDefault();
+      clearStatus();
+      try {
+        const username = document.getElementById("username").value.trim();
+        const password = document.getElementById("password").value;
+        const tokens = await apiFetch("/api/auth/login/", {
+          method: "POST",
+          body: JSON.stringify({ username, password }),
+        });
+        localStorage.setItem(TOKEN_KEY, tokens.access);
+        await loadSession();
+      } catch (err) {
+        showStatus("Login failed: " + err.message);
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem(TOKEN_KEY);
+      clearStatus();
+      document.getElementById("login-section").classList.remove("hidden");
+      document.getElementById("user-bar").classList.add("hidden");
+      document.getElementById("citizen-section").classList.add("hidden");
+      document.getElementById("auditor-section").classList.add("hidden");
+    }
+
+    async function loadSession() {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (!token) return;
+      try {
+        const me = await apiFetch("/api/auth/me/");
+        if (me.role !== "COOP_MEMBER" && me.role !== "REGIONAL_AUDITOR") {
+          localStorage.removeItem(TOKEN_KEY);
+          showStatus("This portal is reserved for Citizens (COOP_MEMBER) and Auditors (REGIONAL_AUDITOR).");
+          return;
+        }
+        document.getElementById("login-section").classList.add("hidden");
+        document.getElementById("user-bar").classList.remove("hidden");
+        document.getElementById("user-badge").textContent = `${me.username} (${me.role} — ${me.governorate || "Tunisia"})`;
+
+        if (me.role === "COOP_MEMBER") {
+          document.getElementById("citizen-section").classList.remove("hidden");
+          document.getElementById("auditor-section").classList.add("hidden");
+          await loadCitizenData();
+        } else {
+          document.getElementById("auditor-section").classList.remove("hidden");
+          document.getElementById("citizen-section").classList.add("hidden");
+          await loadAuditorData();
+        }
+      } catch (err) {
+        logout();
+      }
+    }
+
+    async function loadCitizenData() {
+      const proposals = await apiFetch("/api/v1/proposals/");
+      const tbody = document.getElementById("citizen-proposals-body");
+      tbody.innerHTML = proposals.length
+        ? proposals.map(p => `<tr><td>#${p.id}</td><td>${p.title}</td><td>${p.location_description || "-"}</td><td>${p.status}</td></tr>`).join("")
+        : `<tr><td colspan="4" class="muted">No proposals yet.</td></tr>`;
+    }
+
+    async function submitProposal(event) {
+      event.preventDefault();
+      try {
+        const created = await apiFetch("/api/v1/proposals/", {
+          method: "POST",
+          body: JSON.stringify({
+            title: document.getElementById("prop-title").value.trim(),
+            location_description: document.getElementById("prop-location").value.trim(),
+            description: document.getElementById("prop-desc").value.trim(),
+          }),
+        });
+        event.target.reset();
+        showStatus(`Proposal #${created.id} submitted (${created.status}).`);
+        await loadCitizenData();
+      } catch (err) {
+        showStatus("Error: " + err.message);
+      }
+    }
+
+    async function submitDarja(event) {
+      event.preventDefault();
+      showStatus("Running Baladiya-Trust Darja agent...");
+      try {
+        const res = await apiFetch("/api/v1/darja-intent/", {
+          method: "POST",
+          body: JSON.stringify({ darja_text: document.getElementById("darja-text").value.trim() }),
+        });
+        showStatus(`Processed (thread ${res.thread_id}): ${res.final_explanation}`);
+      } catch (err) {
+        showStatus("Error: " + err.message);
+      }
+    }
+
+    async function submitVote(event) {
+      event.preventDefault();
+      try {
+        const pid = document.getElementById("vote-proposal-id").value;
+        const votes = parseInt(document.getElementById("vote-amount").value, 10);
+        const res = await apiFetch(`/api/v1/proposals/${pid}/vote/`, {
+          method: "POST",
+          body: JSON.stringify({ votes }),
+        });
+        showStatus(`Vote saved on proposal #${pid}: ${res.votes ?? votes} votes.`);
+      } catch (err) {
+        showStatus("Vote error: " + err.message);
+      }
+    }
+
+    async function submitInspection(event) {
+      event.preventDefault();
+      try {
+        const created = await apiFetch("/api/v1/inspections/", {
+          method: "POST",
+          body: JSON.stringify({
+            milestone: parseInt(document.getElementById("insp-milestone").value, 10),
+            observed_progress: document.getElementById("insp-progress").value,
+            latitude: document.getElementById("insp-lat").value,
+            longitude: document.getElementById("insp-lon").value,
+            description: document.getElementById("insp-desc").value.trim(),
+          }),
+        });
+        showStatus(`Field inspection #${created.id} submitted (${created.observed_progress}%).`);
+      } catch (err) {
+        showStatus("Inspection error: " + err.message);
+      }
+    }
+
+    async function loadAuditorData() {
+      const [proposals, inspections, anomalies] = await Promise.all([
+        apiFetch("/api/v1/proposals/"),
+        apiFetch("/api/v1/inspections/"),
+        apiFetch("/api/v1/anomalies/"),
+      ]);
+
+      document.getElementById("auditor-proposals-body").innerHTML = proposals.length
+        ? proposals.map(p => `<tr><td>#${p.id}</td><td>${p.title}</td><td>${p.author_username}</td><td>${p.status}</td><td><button type="button" class="secondary" onclick="checkSimilar(${p.id})">Similar?</button></td></tr>`).join("")
+        : `<tr><td colspan="5" class="muted">No proposals found.</td></tr>`;
+
+      document.getElementById("auditor-inspections-body").innerHTML = inspections.length
+        ? inspections.map(i => `<tr><td>#${i.id}</td><td>#${i.milestone}</td><td>${i.observed_progress}%</td><td>${i.description}</td></tr>`).join("")
+        : `<tr><td colspan="4" class="muted">No inspections submitted yet.</td></tr>`;
+
+      const rows = anomalies.results || [];
+      document.getElementById("auditor-anomalies-body").innerHTML = rows.length
+        ? rows.map(a => `<tr><td>${a.anomaly_type}</td><td>${a.severity}</td><td>${Number(a.disbursement_lag_pct).toFixed(2)}%</td><td>${Number(a.geo_distance_km).toFixed(2)}</td><td>${(a.detected_at || "").slice(0, 19)}</td></tr>`).join("")
+        : `<tr><td colspan="5" class="muted">No anomalies logged yet.</td></tr>`;
+    }
+
+    async function checkSimilar(proposalId) {
+      try {
+        const res = await apiFetch(`/api/v1/proposals/${proposalId}/similar/`);
+        const matches = res.matches || [];
+        document.getElementById("similar-output").textContent = matches.length
+          ? `Similar to #${proposalId}: ` + matches.map(m => `#${m.proposal_id} (${m.similarity_score})`).join(", ")
+          : `No similar duplicates found for proposal #${proposalId}.`;
+      } catch (err) {
+        showStatus("Similarity check error: " + err.message);
+      }
+    }
+
+    async function reviewInspection(event) {
+      event.preventDefault();
+      try {
+        const id = document.getElementById("rev-insp-id").value;
+        const res = await apiFetch(`/api/v1/inspections/${id}/review/`, {
+          method: "POST",
+          body: JSON.stringify({
+            decision: document.getElementById("rev-decision").value,
+            comment: document.getElementById("rev-comment").value.trim(),
+          }),
+        });
+        showStatus(`Inspection #${id} reviewed: ${res.decision}.`);
+      } catch (err) {
+        showStatus("Review error: " + err.message);
+      }
+    }
+
+    async function validateMilestone(event) {
+      event.preventDefault();
+      try {
+        const mid = document.getElementById("val-milestone-id").value;
+        const res = await apiFetch(`/api/v1/milestones/${mid}/validate/`, {
+          method: "POST",
+          body: JSON.stringify({
+            inspection_id: parseInt(document.getElementById("val-insp-id").value, 10),
+            comment: document.getElementById("val-comment").value.trim(),
+          }),
+        });
+        showStatus(`Milestone #${mid} status: ${res.milestone_status}.`);
+      } catch (err) {
+        showStatus("Validation error: " + err.message);
+      }
+    }
+
+    loadSession();
+  </script>
+</body>
+</html>
