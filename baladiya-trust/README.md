@@ -1,8 +1,3 @@
-# Baladiya-Trust (Track 4 — TuniSovereign-AI DS2 2026–2027)
-
-> **Participatory Municipal Budgeting, Quadratic Funding & Geo-Verified Public Works Engine**  
-> **Course:** *AI Engineering and Software Architecture in the Era of AI and AI Agents* (ISG Tunis, 3-BI / 3-BIS)
-
 ## System Architecture
 
 - **Layer 1 — Multi-Protocol Django 6 Backend**:
