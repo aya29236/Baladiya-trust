@@ -166,9 +166,13 @@ def intake_darja_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     if llm is not None and darja_text:
         try:
             prompt = (
+                "You understand Tunisian Darja, Arabizi, French, and English civic requests "
+                "(e.g., dhaw=lighting, tri9=road, houma=neighborhood, qaddech/geddech/guidah=how much cost). "
                 "Extract JSON with keys: detected_dialect, governorate, municipality_code, "
-                "work_category (LIGHTING|ROAD|SCHOOL|WASTE|PUBLIC_WORKS), intent_type, urgency (LOW|MEDIUM|HIGH), "
-                "normalized_title (short French/English civic title). Return ONLY valid JSON."
+                "work_category (LIGHTING|ROAD|SCHOOL|WASTE|PUBLIC_WORKS), "
+                "intent_type (BUDGET_QUESTION|PROPOSAL_SUBMISSION|FIELD_ALERT|PROPOSAL_AND_AUDIT), "
+                "urgency (LOW|MEDIUM|HIGH), normalized_title (accurate French/English civic title). "
+                "Return ONLY valid JSON."
             )
             resp = llm.invoke([
                 SystemMessage(content=prompt),
@@ -457,14 +461,25 @@ def synthesize_report_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     reasoning = state.get("llm_reasoning", "")
     if llm is not None:
         try:
+            darja_q = state.get("darja_input", "")
+            intent = state.get("parsed_intent", {})
+            mcp_data = state.get("mcp_allocation", {})
+            context_prompt = (
+                f"Citizen message: {darja_q}\n"
+                f"Parsed intent: {json.dumps(intent, ensure_ascii=False)}\n"
+                f"Municipal budget & QF data (TND): {json.dumps(mcp_data, ensure_ascii=False)[:900]}\n"
+                f"Audit summary: {summary}"
+            )
             resp = llm.invoke([
                 SystemMessage(
                     content=(
-                        "You are the Baladiya-Trust municipal civic auditor AI. Summarize the audit decision "
-                        "in 2 concise sentences covering citizen intent, anomaly check, funding cap, and ZK receipt."
+                        "You are the Baladiya-Trust municipal assistant AI for Tunisian citizens. "
+                        "Directly answer the citizen's message or question in clear, helpful English/French (2-3 concise sentences) "
+                        "using the real municipal budget pool / quadratic matching figures (in TND) and telemetry status provided, "
+                        "and mention the on-chain ZK receipt status."
                     )
                 ),
-                HumanMessage(content=summary),
+                HumanMessage(content=context_prompt),
             ])
             reasoning = str(resp.content).strip()
         except Exception:

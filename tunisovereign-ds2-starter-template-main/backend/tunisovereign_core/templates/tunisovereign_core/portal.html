@@ -302,7 +302,16 @@
         });
         const intent = res.parsed_intent || {};
         const tx = (res.zk_receipt && res.zk_receipt.tx_hash) ? res.zk_receipt.tx_hash.slice(0, 18) + "..." : "N/A";
-        out.textContent = `Done (${res.thread_id}) — Title: ${intent.normalized_title || "-"} | Urgency: ${intent.urgency || "-"} | Tx: ${tx}. ${res.final_explanation}`;
+        const answer = res.llm_reasoning || res.final_explanation;
+        out.replaceChildren();
+        const ansEl = document.createElement("div");
+        ansEl.textContent = answer;
+        const metaEl = document.createElement("div");
+        metaEl.className = "muted";
+        metaEl.style.marginTop = "6px";
+        metaEl.textContent = `Topic: ${intent.normalized_title || "-"} · Urgency: ${intent.urgency || "-"} · Thread: ${res.thread_id} · ZK Tx: ${tx}`;
+        out.appendChild(ansEl);
+        out.appendChild(metaEl);
         showStatus(`Darja request processed (${res.thread_id}).`);
       } catch (err) {
         out.textContent = "Error: " + err.message;
