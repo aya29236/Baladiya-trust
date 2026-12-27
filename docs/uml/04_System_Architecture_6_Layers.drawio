@@ -1,0 +1,137 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="page-1" name="4. 6-Layer System Architecture">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2000" pageHeight="1150" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="2" value="&amp;lt;b&amp;gt;Baladiya-Trust (Track 4) — Unified Multi-Protocol Agentic System Architecture&amp;lt;/b&amp;gt;" style="text;html=1;align=left;verticalAlign=middle;fontSize=18;strokeColor=none;fillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="960" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="3" value="Layer 1: Data &amp;amp; Actor Sources" style="swimlane;whiteSpace=wrap;html=1;startSize=32;fontSize=13;fontStyle=1;rounded=1;arcSize=8;fillColor=#f5f5f5;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="40" y="80" width="320" height="740" as="geometry" />
+        </mxCell>
+        <mxCell id="4" value="Layer 2: Multi-Protocol Django 6 APIs" style="swimlane;whiteSpace=wrap;html=1;startSize=32;fontSize=13;fontStyle=1;rounded=1;arcSize=8;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="420" y="80" width="360" height="740" as="geometry" />
+        </mxCell>
+        <mxCell id="5" value="Layer 3: ML &amp;amp; Cyclic Agentic AI Core" style="swimlane;whiteSpace=wrap;html=1;startSize=32;fontSize=13;fontStyle=1;rounded=1;arcSize=8;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="850" y="80" width="390" height="740" as="geometry" />
+        </mxCell>
+        <mxCell id="6" value="Layer 4: State, DB &amp;amp; Blockchain ZK" style="swimlane;whiteSpace=wrap;html=1;startSize=32;fontSize=13;fontStyle=1;rounded=1;arcSize=8;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="1310" y="80" width="310" height="740" as="geometry" />
+        </mxCell>
+        <mxCell id="7" value="Layer 5: Command UI &amp;amp; n8n Boundary" style="swimlane;whiteSpace=wrap;html=1;startSize=32;fontSize=13;fontStyle=1;rounded=1;arcSize=8;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="1680" y="80" width="290" height="740" as="geometry" />
+        </mxCell>
+        <mxCell id="8" value="&amp;lt;b&amp;gt;Telemetry Simulator&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Python / Faker&amp;lt;br&amp;gt;(LAG / GPS_DRIFT / NORMAL)" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="65" y="150" width="270" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="9" value="&amp;lt;b&amp;gt;Citizen Darja Voice / Text&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Arabic / Arabizi / French" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="65" y="360" width="270" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="10" value="&amp;lt;b&amp;gt;Open-Meteo Public API&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Kasserine / Sbeitla Weather" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#666666;" vertex="1" parent="1">
+          <mxGeometry x="65" y="580" width="270" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="11" value="&amp;lt;b&amp;gt;gRPC Server (:50051)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;baladiya.proto (proto3)&amp;lt;br&amp;gt;StreamReadings + TriggerUrgentAudit" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="450" y="140" width="300" height="125" as="geometry" />
+        </mxCell>
+        <mxCell id="12" value="&amp;lt;b&amp;gt;DRF REST API (:8000)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Custom 4-Role SimpleJWT&amp;lt;br&amp;gt;/api/v1/darja-intent/, /zk-receipts/" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="450" y="315" width="300" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="13" value="&amp;lt;b&amp;gt;Strawberry GraphQL (/graphql/)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Per-Request DataLoader&amp;lt;br&amp;gt;(N+1 Query Prevention)" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="450" y="495" width="300" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="14" value="&amp;lt;b&amp;gt;Django Channels WS &amp;amp; SSE&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;/ws/baladiya/stream/ + /stream/events/" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="450" y="660" width="300" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="15" value="&amp;lt;b&amp;gt;BaladiyaAnomalyEngine&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Scikit-Learn IsolationForest&amp;lt;br&amp;gt;Rolling Z-Score + 24h Forecast&amp;lt;br&amp;gt;(P=0.8833 | R=1.0 | F1=0.9381)" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="880" y="140" width="330" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="16" value="&amp;lt;b&amp;gt;Cyclic LangGraph StateGraph&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Groq openai/gpt-oss-120b + Whisper&amp;lt;br&amp;gt;ReAct bind_tools + policy_gate loop&amp;lt;br&amp;gt;Human Approval Gate" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="880" y="350" width="330" height="155" as="geometry" />
+        </mxCell>
+        <mxCell id="17" value="&amp;lt;b&amp;gt;BaladiyaTreasuryMCP (FastMCP)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;@mcp.resource() + @mcp.tool()&amp;lt;br&amp;gt;+ 3 BaseAgentSkill Modules&amp;lt;br&amp;gt;+ AGENTS.md / SKILL.md Harness" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="880" y="575" width="330" height="155" as="geometry" />
+        </mxCell>
+        <mxCell id="18" value="&amp;lt;b&amp;gt;PostgreSQL 16 (:5432)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;14 Django Domain Tables&amp;lt;br&amp;gt;+ LangGraph PostgresSaver" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="1335" y="160" width="260" height="145" as="geometry" />
+        </mxCell>
+        <mxCell id="19" value="&amp;lt;b&amp;gt;Redis 7 (:6379)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;ASGI Channel Layer Pub/Sub" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="1335" y="370" width="260" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="20" value="&amp;lt;b&amp;gt;Foundry Anvil EVM (:8545)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;TuniSovereignLedger.sol (solc 0.8.20)&amp;lt;br&amp;gt;Salted ZK Commitments &amp;amp; Nullifiers" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="1335" y="560" width="260" height="160" as="geometry" />
+        </mxCell>
+        <mxCell id="21" value="&amp;lt;b&amp;gt;Streamlit Command Center (:8501)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;Plotly Geo-Map &amp;amp; QF Metrics&amp;lt;br&amp;gt;Darja Console &amp;amp; On-Chain ZK Verifier" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="1705" y="220" width="240" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="22" value="&amp;lt;b&amp;gt;n8n Boundary (:5678)&amp;lt;/b&amp;gt;&amp;lt;br&amp;gt;baladiya-trust-boundary-001&amp;lt;br&amp;gt;Inbound 6h Cron + Outbound Alerts" style="rounded=1;whiteSpace=wrap;html=1;fontSize=12;arcSize=10;fillColor=#ffffff;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="1705" y="520" width="240" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="23" value="HTTP/2 Protobuf" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#1f4e79;" edge="1" parent="1" source="8" target="11">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="24" value="HTTP POST JSON / Audio" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#1f4e79;" edge="1" parent="1" source="9" target="12">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="25" value="Open-Data Sync" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#15803d;" edge="1" parent="1" source="10" target="22">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="200" y="860" />
+              <mxPoint x="1825" y="860" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="26" value="POST /external-context/" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#15803d;" edge="1" parent="1" source="22" target="12">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1825" y="895" />
+              <mxPoint x="600" y="895" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="27" value="Readings Window" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#6b21a8;" edge="1" parent="1" source="11" target="15">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="28" value="Darja Intent" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#6b21a8;" edge="1" parent="1" source="12" target="16">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="29" value="Anomaly Trigger" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#b91c1c;" edge="1" parent="1" source="15" target="16">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="30" value="ReAct Tools &amp;amp; Skills" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#6b21a8;" edge="1" parent="1" source="16" target="17">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="31" value="Checkpoints &amp;amp; ORM" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#b45309;" edge="1" parent="1" source="16" target="18">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="32" value="Live Event" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#b45309;" edge="1" parent="1" source="16" target="19">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="33" value="Web3.py ZK Tx" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#b45309;" edge="1" parent="1" source="16" target="20">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="34" value="Channel Layer" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#0f766e;" edge="1" parent="1" source="19" target="14">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="35" value="DataLoader SQL" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#0f766e;" edge="1" parent="1" source="18" target="13">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="36" value="ORM / Queries" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#15803d;" edge="1" parent="1" source="18" target="21">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="37" value="Verify On-Chain" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#15803d;" edge="1" parent="1" source="20" target="21">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="38" value="Outbound ZK Webhook" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeWidth=1.4;fontSize=10;strokeColor=#15803d;" edge="1" parent="1" source="16" target="22">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1045" y="840" />
+              <mxPoint x="1795" y="840" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
