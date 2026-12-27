@@ -157,7 +157,10 @@ def intake_darja_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
         "municipality_code": default_muni,
         "work_category": "PUBLIC_WORKS",
         "intent_type": "PROPOSAL_AND_AUDIT",
-        "urgency": "HIGH" if any(w in darja_text.lower() for w in ["urgent", "habtet", "retard", "dhaw", "tri9"]) else "NORMAL",
+        "urgency": "HIGH" if any(
+            w in darja_text.lower()
+            for w in ["urgent", "habtet", "retard", "dhaw", "tri9", "kayess", "m7afra", "zibla", "dhlama", "fuite"]
+        ) else "NORMAL",
         "normalized_title": darja_text[:120],
         "llm_provider": "heuristic-fallback",
     }
@@ -166,15 +169,9 @@ def intake_darja_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     if llm is not None and darja_text:
         try:
             prompt = (
-                "You are an expert in Tunisian Darja, Arabizi, French, and English civic requests. "
-                "Key Tunisian Darja terms: kayess/kayas/tri9=road or street (ROAD), dhaw/lampe=street lighting (LIGHTING), "
-                "zibla/zebla/camyoun=waste collection (WASTE), madrsa/lycee=school (SCHOOL), "
-                "wakteh/wa9teh=when/schedule, qaddech/geddech/guidah=how much cost, khayeb/m7afra=damaged/bad. "
                 "Extract JSON with keys: detected_dialect, governorate, municipality_code, "
-                "work_category (LIGHTING|ROAD|SCHOOL|WASTE|PUBLIC_WORKS), "
-                "intent_type (SCHEDULE_OR_SERVICE_QUESTION|BUDGET_QUESTION|PROPOSAL_SUBMISSION|FIELD_ALERT|PROPOSAL_AND_AUDIT), "
-                "urgency (LOW|MEDIUM|HIGH), normalized_title (concise accurate French/English title reflecting the actual topic). "
-                "Return ONLY valid JSON."
+                "work_category (LIGHTING|ROAD|SCHOOL|WASTE|PUBLIC_WORKS), intent_type, urgency (LOW|MEDIUM|HIGH), "
+                "normalized_title (short French/English civic title). Return ONLY valid JSON."
             )
             resp = llm.invoke([
                 SystemMessage(content=prompt),
@@ -467,27 +464,14 @@ def synthesize_report_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     reasoning = state.get("llm_reasoning", "")
     if llm is not None:
         try:
-            darja_q = state.get("darja_input", "")
-            intent = state.get("parsed_intent", {})
-            mcp_data = state.get("mcp_allocation", {})
-            context_prompt = (
-                f"Citizen message: {darja_q}\n"
-                f"Parsed intent: {json.dumps(intent, ensure_ascii=False)}\n"
-                f"Municipal budget & QF data (TND): {json.dumps(mcp_data, ensure_ascii=False)[:900]}\n"
-                f"Audit summary: {summary}"
-            )
             resp = llm.invoke([
                 SystemMessage(
                     content=(
-                        "You are the Baladiya-Trust municipal assistant AI for Tunisian citizens. "
-                        "Write 2-3 clear plain-text sentences (no markdown asterisks). Rules:\n"
-                        "1. Stay strictly grounded in the JSON context below—NEVER invent pickup times, collection schedules, or start dates not in the data.\n"
-                        "2. If the user asks about operational schedules/timetables (e.g., garbage truck hours) not stored in the database, clearly say the live schedule is not published in the municipal database and advise checking with the commune, while still noting that their inquiry was logged.\n"
-                        "3. If the user reports an infrastructure issue or budget question, reference the real work_category/title and real municipal matching_pool/proposals data (do NOT claim a general matching simulation is an approved payout for an unrelated question).\n"
-                        "4. Briefly note the on-chain ZK audit receipt status."
+                        "You are the Baladiya-Trust municipal civic auditor AI. Summarize the audit decision "
+                        "in 2 concise sentences covering citizen intent, anomaly check, funding cap, and ZK receipt."
                     )
                 ),
-                HumanMessage(content=context_prompt),
+                HumanMessage(content=summary),
             ])
             reasoning = str(resp.content).strip()
         except Exception:
