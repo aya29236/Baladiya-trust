@@ -87,6 +87,8 @@ def _get_groq_llm() -> ChatGroq | None:
         model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
         api_key=api_key,
         temperature=0.1,
+        max_retries=0,
+        timeout=12,
     )
 
 

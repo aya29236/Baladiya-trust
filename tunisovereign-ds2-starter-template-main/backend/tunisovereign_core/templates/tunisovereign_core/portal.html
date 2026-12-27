@@ -68,8 +68,9 @@
           <form onsubmit="submitDarja(event)">
             <label for="darja-text">Message (Darja / Arabizi / French)</label>
             <textarea id="darja-text" rows="2" required placeholder="Nhebou nzidou dhaw LED fil houma fi Sbeitla..."></textarea>
-            <button type="submit">Send Darja Request</button>
+            <button id="darja-submit-btn" type="submit">Send Darja Request</button>
           </form>
+          <div id="darja-result" class="status-box hidden" style="margin-top: 12px; margin-bottom: 0;"></div>
         </section>
 
         <section class="card">
@@ -288,15 +289,27 @@
 
     async function submitDarja(event) {
       event.preventDefault();
-      showStatus("Running Baladiya-Trust Darja agent...");
+      const btn = document.getElementById("darja-submit-btn");
+      const out = document.getElementById("darja-result");
+      btn.disabled = true;
+      btn.textContent = "Processing...";
+      out.textContent = "Running Baladiya-Trust Darja agent...";
+      out.classList.remove("hidden");
       try {
         const res = await apiFetch("/api/v1/darja-intent/", {
           method: "POST",
           body: JSON.stringify({ darja_text: document.getElementById("darja-text").value.trim() }),
         });
-        showStatus(`Processed (thread ${res.thread_id}): ${res.final_explanation}`);
+        const intent = res.parsed_intent || {};
+        const tx = (res.zk_receipt && res.zk_receipt.tx_hash) ? res.zk_receipt.tx_hash.slice(0, 18) + "..." : "N/A";
+        out.textContent = `Done (${res.thread_id}) — Title: ${intent.normalized_title || "-"} | Urgency: ${intent.urgency || "-"} | Tx: ${tx}. ${res.final_explanation}`;
+        showStatus(`Darja request processed (${res.thread_id}).`);
       } catch (err) {
+        out.textContent = "Error: " + err.message;
         showStatus("Error: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Send Darja Request";
       }
     }
 
