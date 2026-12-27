@@ -101,7 +101,7 @@ def send_readings(rows, token, target="127.0.0.1:50051", interval=0.01, timeout=
 
 def main():
     parser = argparse.ArgumentParser(description="Simulateur municipal Baladiya")
-    parser.add_argument("--http-base", default="http://127.0.0.1:8010")
+    parser.add_argument("--http-base", default="http://127.0.0.1:8000")
     parser.add_argument("--grpc-target", default="127.0.0.1:50051")
     parser.add_argument("--username", default="agent_demo")
     parser.add_argument("--milestone", type=int, default=1)

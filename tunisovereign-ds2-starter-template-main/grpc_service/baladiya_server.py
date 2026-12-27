@@ -1,4 +1,4 @@
-"""Local gRPC ingestion of simulated municipal telemetry, protected by JWT."""
+"""Local gRPC ingestion & urgent audit of simulated municipal telemetry, protected by JWT."""
 
 import argparse
 from concurrent import futures
@@ -11,14 +11,16 @@ import math
 import os
 from pathlib import Path
 import sys
-from uuid import UUID
+from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "protos"))
 sys.path.insert(0, str(ROOT / "backend"))
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 import django
+
 django.setup()
 
 import grpc
@@ -29,15 +31,22 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 
+from agent.langgraph_agent import run_sovereign_agent_loop
+from tunisovereign_core.ml_anomaly import BaladiyaAnomalyEngine
 from tunisovereign_core.models import (
-    Milestone, MunicipalTelemetryReading, StakeholderUser,
+    AnomalyAndForecastEvent,
+    Milestone,
+    MunicipalTelemetryReading,
+    StakeholderUser,
 )
+from tunisovereign_core.realtime import broadcast_live_event, notify_n8n_boundary
 
 LOGGER = logging.getLogger("baladiya.grpc")
 SCENARIOS = {"NORMAL", "PROGRESS_LAG", "LOCATION_OUTLIER"}
 
 
-def authenticate(context):
+def authenticate(context, allowed_roles=None):
+    allowed = allowed_roles or {StakeholderUser.Role.AGENT_SERVICE}
     headers = [value for key, value in context.invocation_metadata() if key == "authorization"]
     parts = headers[0].split() if len(headers) == 1 else []
     if len(parts) != 2 or parts[0].lower() != "bearer":
@@ -48,8 +57,8 @@ def authenticate(context):
         user = authentication.get_user(token)
     except (AuthenticationFailed, InvalidToken, TokenError):
         context.abort(grpc.StatusCode.UNAUTHENTICATED, "JWT invalide ou expire.")
-    if user.role != StakeholderUser.Role.AGENT_SERVICE or user.municipality_id is None:
-        context.abort(grpc.StatusCode.PERMISSION_DENIED, "Compte AGENT_SERVICE avec municipalite requis.")
+    if user.role not in allowed or user.municipality_id is None:
+        context.abort(grpc.StatusCode.PERMISSION_DENIED, "Role ou municipalite non autorise.")
     return user, token
 
 
@@ -104,10 +113,89 @@ def normalized_reading(message, user, context):
     return event_id, values
 
 
+def _evaluate_and_trigger(milestone_ids: set[int], user) -> tuple[bool, str]:
+    anomaly_triggered = False
+    agent_thread_id = ""
+    engine = BaladiyaAnomalyEngine()
+
+    for milestone_id in sorted(milestone_ids):
+        rows = list(
+            MunicipalTelemetryReading.objects.filter(milestone_id=milestone_id)
+            .order_by("observed_at", "event_id")
+            .values(
+                "observed_progress",
+                "simulated_disbursed_percent",
+                "latitude",
+                "longitude",
+                "ground_truth_anomaly",
+                "scenario",
+            )
+        )
+        if not rows:
+            continue
+        analysis = engine.analyze_readings(rows)
+        latest = analysis["latest_reading"]
+        metrics = analysis.get("metrics", {})
+
+        broadcast_live_event("telemetry_batch", {
+            "milestone_id": milestone_id,
+            "municipality_id": user.municipality_id,
+            "total_readings": analysis["total_readings"],
+            "latest": latest,
+            "metrics": metrics,
+        })
+
+        if latest["is_anomaly"] or analysis["total_anomalies_detected"] > 0:
+            AnomalyAndForecastEvent.objects.create(
+                milestone_id=milestone_id,
+                municipality_id=user.municipality_id,
+                anomaly_type=latest["anomaly_type"] if latest["is_anomaly"] else "STREAM_ANOMALY_CLUSTER",
+                severity=latest["severity"] if latest["is_anomaly"] else "CRITICAL",
+                isolation_forest_score=float(latest["isolation_forest_score"]),
+                disbursement_lag_pct=float(latest["disbursement_lag_pct"]),
+                geo_distance_km=float(latest["geo_distance_km"]),
+                forecasted_lag_24h=float(analysis["forecast_lag_next_horizon_pct"]),
+                precision_snapshot=metrics.get("precision"),
+                recall_snapshot=metrics.get("recall"),
+                f1_snapshot=metrics.get("f1_score"),
+            )
+
+            anomaly_triggered = True
+            agent_thread_id = f"grpc-auto-m{milestone_id}-{uuid4().hex[:6]}"
+            milestone = Milestone.objects.select_related("project__proposal__municipality").get(pk=milestone_id)
+            muni = milestone.project.proposal.municipality
+
+            agent_result = run_sovereign_agent_loop({
+                "thread_id": agent_thread_id,
+                "trigger_source": "gRPC_Anomaly",
+                "citizen_identifier": user.username,
+                "municipality_code": muni.code,
+                "governorate": muni.governorate,
+                "proposal_id": milestone.project.proposal_id,
+                "milestone_id": milestone_id,
+                "darja_input": (
+                    f"Alerte gRPC automatique jalon {milestone_id} ({muni.name}): "
+                    f"anomalies détectées ({analysis['total_anomalies_detected']}/{analysis['total_readings']}), "
+                    f"lag={latest['disbursement_lag_pct']}%."
+                ),
+                "telemetry_readings": rows[-60:],
+            })
+            notify_n8n_boundary("grpc_critical_anomaly", {
+                "milestone_id": milestone_id,
+                "municipality_code": muni.code,
+                "severity": "CRITICAL",
+                "anomaly_type": latest["anomaly_type"],
+                "thread_id": agent_thread_id,
+                "tx_hash": agent_result.get("zk_receipt", {}).get("tx_hash", ""),
+            })
+    return anomaly_triggered, agent_thread_id
+
+
 class BaladiyaTelemetryService(rpc.BaladiyaTelemetryServicer):
     def StreamReadings(self, request_iterator, context):
         close_old_connections()
         accepted = duplicates = 0
+        touched_milestones: set[int] = set()
         try:
             user, token = authenticate(context)
             for index, message in enumerate(request_iterator, start=1):
@@ -123,20 +211,66 @@ class BaladiyaTelemetryService(rpc.BaladiyaTelemetryServicer):
                 reading, created = MunicipalTelemetryReading.objects.get_or_create(
                     event_id=event_id, defaults=values,
                 )
+                touched_milestones.add(message.milestone_id)
                 if created:
                     accepted += 1
                 elif reading.payload_sha256 == values["payload_sha256"] and reading.reported_by_id == user.pk:
                     duplicates += 1
                 else:
                     context.abort(grpc.StatusCode.ALREADY_EXISTS, "UUID deja utilise pour un autre releve.")
-            LOGGER.info("Flux termine: accepted=%s duplicates=%s", accepted, duplicates)
+
+            anomaly_triggered, thread_id = _evaluate_and_trigger(touched_milestones, user)
+            LOGGER.info(
+                "Flux termine: accepted=%s duplicates=%s anomaly_triggered=%s",
+                accepted, duplicates, anomaly_triggered,
+            )
             return pb.IngestionSummary(
-                accepted=accepted, duplicates=duplicates,
-                message="Lectures simulees enregistrees dans Django.",
+                accepted=accepted,
+                duplicates=duplicates,
+                message="Lectures simulees enregistrees et evaluees dans Django.",
+                anomaly_triggered=anomaly_triggered,
+                agent_thread_id=thread_id,
             )
         except DatabaseError:
             LOGGER.exception("Erreur de base pendant l'ingestion")
             context.abort(grpc.StatusCode.INTERNAL, "Verifiez PostgreSQL et les migrations.")
+        finally:
+            close_old_connections()
+
+    def TriggerUrgentAudit(self, request, context):
+        close_old_connections()
+        try:
+            user, _ = authenticate(
+                context,
+                allowed_roles={
+                    StakeholderUser.Role.AGENT_SERVICE,
+                    StakeholderUser.Role.REGIONAL_AUDITOR,
+                    StakeholderUser.Role.NATIONAL_ADMIN,
+                },
+            )
+            milestone = Milestone.objects.select_related("project__proposal__municipality").filter(
+                pk=request.milestone_id
+            ).first()
+            if milestone is None:
+                context.abort(grpc.StatusCode.NOT_FOUND, "Jalon introuvable.")
+            muni = milestone.project.proposal.municipality
+            thread_id = f"grpc-urgent-m{milestone.pk}-{uuid4().hex[:6]}"
+            res = run_sovereign_agent_loop({
+                "thread_id": thread_id,
+                "trigger_source": "gRPC_UrgentAudit",
+                "citizen_identifier": user.username,
+                "municipality_code": request.municipality_code or muni.code,
+                "governorate": muni.governorate,
+                "proposal_id": milestone.project.proposal_id,
+                "milestone_id": milestone.pk,
+                "darja_input": request.reason or f"Urgent audit requested for milestone {milestone.pk}",
+            })
+            zk = res.get("zk_receipt", {})
+            return pb.AuditResponse(
+                status="VERIFIED_AND_ANCHORED" if zk.get("is_verified_on_chain") else "AUDITED",
+                tx_hash=zk.get("tx_hash", ""),
+                thread_id=thread_id,
+            )
         finally:
             close_old_connections()
 
@@ -155,7 +289,7 @@ def build_server(bind="127.0.0.1:50051"):
 
 def main():
     parser = argparse.ArgumentParser(description="Serveur gRPC local Baladiya")
-    parser.add_argument("--bind", default="127.0.0.1:50051")
+    parser.add_argument("--bind", default=os.environ.get("GRPC_BIND", "127.0.0.1:50051"))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     server, _ = build_server(args.bind)

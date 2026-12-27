@@ -5,7 +5,15 @@ from .models import Contribution
 from .models import WorksProject, Milestone
 from .models import InspectionReport
 
-from .models import Municipality, StakeholderUser, CitizenProposal
+from .models import (
+    AgentLoopExecution,
+    AnomalyAndForecastEvent,
+    ExternalContextEvent,
+    Municipality,
+    OnChainZKReceipt,
+    StakeholderUser,
+    CitizenProposal,
+)
 
 
 @admin.register(Municipality)
@@ -136,3 +144,33 @@ class InspectionReportAdmin(admin.ModelAdmin):
     )
 
     readonly_fields = ("created_at",)
+
+
+@admin.register(AnomalyAndForecastEvent)
+class AnomalyAndForecastEventAdmin(admin.ModelAdmin):
+    list_display = ("anomaly_type", "severity", "municipality", "milestone", "disbursement_lag_pct", "detected_at")
+    list_filter = ("severity", "anomaly_type")
+    readonly_fields = ("detected_at",)
+
+
+@admin.register(AgentLoopExecution)
+class AgentLoopExecutionAdmin(admin.ModelAdmin):
+    list_display = ("thread_id", "trigger_source", "municipality", "retry_count", "human_approved", "created_at")
+    list_filter = ("trigger_source", "human_approved")
+    search_fields = ("thread_id", "darja_transcript")
+    readonly_fields = ("created_at",)
+
+
+@admin.register(OnChainZKReceipt)
+class OnChainZKReceiptAdmin(admin.ModelAdmin):
+    list_display = ("tx_hash", "network_name", "block_number", "is_verified_on_chain", "created_at")
+    list_filter = ("is_verified_on_chain", "network_name")
+    search_fields = ("tx_hash", "zk_commitment_hash")
+    readonly_fields = ("created_at",)
+
+
+@admin.register(ExternalContextEvent)
+class ExternalContextEventAdmin(admin.ModelAdmin):
+    list_display = ("source", "governorate", "municipality_code", "received_at")
+    list_filter = ("source", "governorate")
+    readonly_fields = ("received_at",)

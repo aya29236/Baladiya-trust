@@ -894,3 +894,118 @@ class MunicipalTelemetryReading(models.Model):
                 name="telemetry_coordinates_valid",
             ),
         ]
+
+
+class AnomalyAndForecastEvent(models.Model):
+    class Severity(models.TextChoices):
+        LOW = "LOW", "Low"
+        MEDIUM = "MEDIUM", "Medium"
+        CRITICAL = "CRITICAL", "Critical Progress Lag / GPS Outlier"
+
+    milestone = models.ForeignKey(
+        Milestone,
+        on_delete=models.PROTECT,
+        related_name="anomalies",
+        null=True,
+        blank=True,
+    )
+    municipality = models.ForeignKey(
+        Municipality,
+        on_delete=models.PROTECT,
+        related_name="anomalies",
+        null=True,
+        blank=True,
+    )
+    detected_at = models.DateTimeField(auto_now_add=True)
+    anomaly_type = models.CharField(max_length=64)
+    severity = models.CharField(max_length=16, choices=Severity.choices)
+    isolation_forest_score = models.FloatField()
+    disbursement_lag_pct = models.FloatField(default=0.0)
+    geo_distance_km = models.FloatField(default=0.0)
+    forecasted_lag_24h = models.FloatField(default=0.0)
+    precision_snapshot = models.FloatField(null=True, blank=True)
+    recall_snapshot = models.FloatField(null=True, blank=True)
+    f1_snapshot = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-detected_at"]
+        indexes = [
+            models.Index(fields=["severity", "-detected_at"]),
+            models.Index(fields=["milestone", "-detected_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.anomaly_type} ({self.severity})"
+
+
+class AgentLoopExecution(models.Model):
+    thread_id = models.CharField(max_length=64, db_index=True)
+    municipality = models.ForeignKey(
+        Municipality,
+        on_delete=models.PROTECT,
+        related_name="agent_executions",
+        null=True,
+        blank=True,
+    )
+    proposal = models.ForeignKey(
+        CitizenProposal,
+        on_delete=models.PROTECT,
+        related_name="agent_executions",
+        null=True,
+        blank=True,
+    )
+    trigger_source = models.CharField(max_length=64)
+    darja_transcript = models.TextField(blank=True)
+    parsed_intent_json = models.JSONField(default=dict)
+    mcp_tools_invoked = models.JSONField(default=list)
+    skills_executed = models.JSONField(default=list)
+    policy_violations = models.JSONField(default=list)
+    retry_count = models.PositiveSmallIntegerField(default=0)
+    human_approved = models.BooleanField(default=False)
+    final_recommendation = models.TextField()
+    confidence_score = models.FloatField(default=0.85)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["thread_id", "-created_at"])]
+
+    def __str__(self):
+        return f"{self.thread_id} ({self.trigger_source})"
+
+
+class OnChainZKReceipt(models.Model):
+    agent_execution = models.OneToOneField(
+        AgentLoopExecution,
+        on_delete=models.CASCADE,
+        related_name="zk_receipt",
+    )
+    zk_commitment_hash = models.CharField(max_length=66, unique=True)
+    voter_nullifier_hash = models.CharField(max_length=66, blank=True)
+    public_inputs_json = models.JSONField(default=dict)
+    tx_hash = models.CharField(max_length=66, unique=True)
+    contract_address = models.CharField(max_length=42, blank=True)
+    block_number = models.PositiveIntegerField(default=0)
+    network_name = models.CharField(max_length=64, default="Foundry-Anvil-Local")
+    is_verified_on_chain = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.tx_hash[:14]}... ({self.network_name})"
+
+
+class ExternalContextEvent(models.Model):
+    source = models.CharField(max_length=64, default="n8n-open-meteo")
+    governorate = models.CharField(max_length=64, db_index=True)
+    municipality_code = models.CharField(max_length=32, blank=True)
+    payload_json = models.JSONField(default=dict)
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-received_at"]
+
+    def __str__(self):
+        return f"{self.source} - {self.governorate}"

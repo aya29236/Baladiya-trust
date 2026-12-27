@@ -12,6 +12,10 @@ class BaladiyaTokenSerializer(TokenObtainPairSerializer):
         token = super().get_token(user)
         token["role"] = user.role
         token["municipality_id"] = user.municipality_id
+        token["governorate"] = user.governorate or (
+            user.municipality.governorate if user.municipality_id else ""
+        )
+        token["wallet_address"] = user.wallet_address or ""
         return token
 
 
@@ -29,4 +33,7 @@ def current_user(request):
         "username": user.username,
         "role": user.role,
         "municipality_id": user.municipality_id,
+        "governorate": user.governorate,
+        "wallet_address": user.wallet_address,
+        "preferred_dialect": user.preferred_dialect,
     })

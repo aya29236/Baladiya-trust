@@ -1,10 +1,13 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
 
+from .base_skill import BaseAgentSkill
+
+
 MILLI = Decimal("0.001")
 
 
-class QuadraticFundingMathSkill:
+class QuadraticFundingMathSkill(BaseAgentSkill):
     skill_name = "QuadraticFundingMathSkill"
 
     def execute(self, contributions_by_user):

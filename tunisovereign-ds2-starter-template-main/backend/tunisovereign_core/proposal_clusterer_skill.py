@@ -4,8 +4,11 @@ import unicodedata
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from .base_skill import BaseAgentSkill
 
-class DarjaProposalClustererSkill:
+
+class DarjaProposalClustererSkill(BaseAgentSkill):
+    skill_name = "DarjaProposalClustererSkill"
     ALIASES = {
         "installation": "install",
         "installer": "install",

@@ -5,6 +5,8 @@ package baladiya;
 service BaladiyaTelemetry {
   rpc StreamReadings(stream MunicipalReading)
       returns (IngestionSummary);
+  rpc TriggerUrgentAudit(AuditRequest)
+      returns (AuditResponse);
 }
 
 message MunicipalReading {
@@ -23,4 +25,18 @@ message IngestionSummary {
   int32 accepted = 1;
   int32 duplicates = 2;
   string message = 3;
+  bool anomaly_triggered = 4;
+  string agent_thread_id = 5;
+}
+
+message AuditRequest {
+  int64 milestone_id = 1;
+  string municipality_code = 2;
+  string reason = 3;
+}
+
+message AuditResponse {
+  string status = 1;
+  string tx_hash = 2;
+  string thread_id = 3;
 }

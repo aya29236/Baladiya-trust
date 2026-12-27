@@ -1,13 +1,13 @@
 {
-  "name": "TuniSovereign-AI Natural Boundary Workflow (Open-Meteo Sync & Multi-Channel ZK Audit Alert)",
+  "id": "baladiya-trust-boundary-001",
+  "name": "Baladiya-Trust Natural Boundary Workflow (Open-Data Sync & ZK Tranche/Anomaly Alerts)",
   "nodes": [
     {
+      "id": "1",
       "name": "Daily_06h00_OpenMeteo_Trigger",
       "type": "n8n-nodes-base.scheduleTrigger",
-      "position": [
-        200,
-        200
-      ],
+      "typeVersion": 1.1,
+      "position": [200, 200],
       "parameters": {
         "rule": {
           "interval": [
@@ -20,68 +20,198 @@
       }
     },
     {
-      "name": "Fetch_Tunisian_Governorate_Weather_ET0",
+      "id": "2",
+      "name": "Fetch_Kasserine_Sbeitla_Weather_Works_Risk",
       "type": "n8n-nodes-base.httpRequest",
-      "position": [
-        440,
-        200
-      ],
+      "typeVersion": 4.2,
+      "position": [440, 200],
       "parameters": {
-        "url": "https://api.open-meteo.com/v1/forecast?latitude=35.17&longitude=8.83&daily=et0_fao_evapotranspiration,temperature_2m_max&timezone=Africa%2FTunis",
+        "url": "https://api.open-meteo.com/v1/forecast?latitude=35.237&longitude=9.120&daily=precipitation_sum,temperature_2m_max&timezone=Africa%2FTunis",
         "method": "GET"
       }
     },
     {
+      "id": "3",
       "name": "Forward_External_Context_to_Django_REST",
       "type": "n8n-nodes-base.httpRequest",
-      "position": [
-        680,
-        200
-      ],
+      "typeVersion": 4.2,
+      "position": [700, 200],
       "parameters": {
-        "url": "http://localhost:8000/api/v1/external-context/",
-        "method": "POST"
+        "url": "http://backend:8000/api/v1/external-context/",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ source: 'open-meteo', governorate: 'Kasserine', municipality_code: 'sbeitla', payload: $json }) }}"
       }
     },
     {
+      "id": "4",
+      "name": "Citizen_Darja_Message_Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "baladiya-darja-inbound-webhook-id",
+      "position": [200, 380],
+      "parameters": {
+        "path": "baladiya-darja-inbound",
+        "httpMethod": "POST"
+      }
+    },
+    {
+      "id": "5",
+      "name": "Forward_Darja_Intent_to_Django",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 380],
+      "parameters": {
+        "url": "http://backend:8000/api/v1/darja-intent/",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || $json) }}"
+      }
+    },
+    {
+      "id": "6",
       "name": "Django_Outbound_ZK_Settlement_Webhook",
       "type": "n8n-nodes-base.webhook",
-      "position": [
-        200,
-        420
-      ],
+      "typeVersion": 2,
+      "webhookId": "tunisovereign-zk-event-webhook-id",
+      "position": [200, 560],
       "parameters": {
         "path": "tunisovereign-zk-event",
         "httpMethod": "POST"
       }
     },
     {
-      "name": "Critical_Severity_or_Quota_Gate",
+      "id": "7",
+      "name": "Critical_Severity_or_Anomaly_Gate",
       "type": "n8n-nodes-base.if",
-      "position": [
-        440,
-        420
-      ],
+      "typeVersion": 2,
+      "position": [440, 560],
       "parameters": {
         "conditions": {
-          "string": [
+          "conditions": [
             {
-              "value1": "={{$json.severity}}",
-              "value2": "CRITICAL"
+              "leftValue": "={{ $json.body?.severity || $json.severity }}",
+              "rightValue": "CRITICAL",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
             }
           ]
         }
       }
     },
     {
-      "name": "Dispatch_Darja_Operator_Alert_and_Auditor_ZK_Receipt",
-      "type": "n8n-nodes-base.noOp",
-      "position": [
-        680,
-        420
-      ],
-      "parameters": {}
+      "id": "8",
+      "name": "Format_Critical_Auditor_Alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [700, 500],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "channel",
+              "value": "MUNICIPAL_AUDITOR_URGENT",
+              "type": "string"
+            },
+            {
+              "name": "alert_message",
+              "value": "={{ 'ALERT Baladiya-Trust: ' + ($json.body?.anomaly_type || $json.anomaly_type || 'ANOMALY') + ' | Tx: ' + ($json.body?.tx_hash || $json.tx_hash || 'N/A') }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9",
+      "name": "Format_Citizen_ZK_Confirmation",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [700, 640],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "channel",
+              "value": "CITIZEN_ZK_RECEIPT",
+              "type": "string"
+            },
+            {
+              "name": "confirmation_message",
+              "value": "={{ 'Baladiya-Trust ZK Receipt anchored: ' + ($json.body?.tx_hash || $json.tx_hash || 'N/A') }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
     }
   ],
-  "connections": {}
+  "connections": {
+    "Daily_06h00_OpenMeteo_Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch_Kasserine_Sbeitla_Weather_Works_Risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch_Kasserine_Sbeitla_Weather_Works_Risk": {
+      "main": [
+        [
+          {
+            "node": "Forward_External_Context_to_Django_REST",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Citizen_Darja_Message_Webhook": {
+      "main": [
+        [
+          {
+            "node": "Forward_Darja_Intent_to_Django",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Django_Outbound_ZK_Settlement_Webhook": {
+      "main": [
+        [
+          {
+            "node": "Critical_Severity_or_Anomaly_Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critical_Severity_or_Anomaly_Gate": {
+      "main": [
+        [
+          {
+            "node": "Format_Critical_Auditor_Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format_Citizen_ZK_Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
 }

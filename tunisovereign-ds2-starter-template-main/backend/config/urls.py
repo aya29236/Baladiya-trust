@@ -33,6 +33,16 @@ from tunisovereign_core.api_funding_tranches import (
 )
 from tunisovereign_core.api_cost_estimation import estimate_proposal_cost
 from tunisovereign_core.api_reviews import InspectionReviewView
+from tunisovereign_core.api_v1_extra import (
+    agent_executions_endpoint,
+    anomalies_endpoint,
+    darja_intent_endpoint,
+    external_context_endpoint,
+    sse_events_stream,
+    telemetry_list_endpoint,
+    zk_receipt_verify_endpoint,
+    zk_receipts_list_endpoint,
+)
 from tunisovereign_core.auth_api import (
     BaladiyaLoginView,
     current_user,
@@ -72,19 +82,12 @@ urlpatterns = [
         name="current_user",
     ),
     path(
-    "api/v1/inspections/<int:pk>/review/",
-    InspectionReviewView.as_view(),
-    name="inspection-review",
-),
-    path("api/v1/", include(router.urls)),
-        path(
         "api/auth/register/",
         CitizenRegistrationView.as_view(),
         name="register",
     ),
+    path("api/v1/", include(router.urls)),
 ]
-from tunisovereign_core.api_reviews import InspectionReviewView
-
 urlpatterns += [
     path(
         "api/v1/inspections/<int:pk>/review/",
@@ -140,6 +143,53 @@ urlpatterns += [
     ),
 ]
 urlpatterns += [
+    path(
+        "api/v1/darja-intent/",
+        darja_intent_endpoint,
+        name="darja-intent",
+    ),
+    path(
+        "api/v1/telemetry/",
+        telemetry_list_endpoint,
+        name="telemetry-list",
+    ),
+    path(
+        "api/v1/anomalies/",
+        anomalies_endpoint,
+        name="anomalies-list",
+    ),
+    path(
+        "api/v1/zk-receipts/",
+        zk_receipts_list_endpoint,
+        name="zk-receipts-list",
+    ),
+    path(
+        "api/v1/zk-receipts/<int:pk>/verify/",
+        zk_receipt_verify_endpoint,
+        name="zk-receipt-verify",
+    ),
+    path(
+        "api/v1/agent-executions/",
+        agent_executions_endpoint,
+        name="agent-executions",
+    ),
+    path(
+        "api/v1/external-context/",
+        external_context_endpoint,
+        name="external-context",
+    ),
+    path(
+        "api/v1/stream/events/",
+        sse_events_stream,
+        name="sse-events-stream",
+    ),
+]
+urlpatterns += [
+    path(
+        "graphql/",
+        graphql_api,
+        name="graphql",
+    ),
     path(
         "api/graphql/",
         graphql_api,

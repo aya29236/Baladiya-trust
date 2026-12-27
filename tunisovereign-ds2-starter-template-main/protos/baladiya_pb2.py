@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0e\x62\x61ladiya.proto\x12\x08\x62\x61ladiya\"\xe4\x01\n\x10MunicipalReading\x12\x10\n\x08\x65vent_id\x18\x01 \x01(\t\x12\x14\n\x0cmilestone_id\x18\x02 \x01(\x03\x12\x13\n\x0bobserved_at\x18\x03 \x01(\t\x12\x19\n\x11observed_progress\x18\x04 \x01(\x01\x12#\n\x1bsimulated_disbursed_percent\x18\x05 \x01(\x01\x12\x10\n\x08latitude\x18\x06 \x01(\x01\x12\x11\n\tlongitude\x18\x07 \x01(\x01\x12\x1c\n\x14ground_truth_anomaly\x18\x08 \x01(\x08\x12\x10\n\x08scenario\x18\t \x01(\t\"I\n\x10IngestionSummary\x12\x10\n\x08\x61\x63\x63\x65pted\x18\x01 \x01(\x05\x12\x12\n\nduplicates\x18\x02 \x01(\x05\x12\x0f\n\x07message\x18\x03 \x01(\t2_\n\x11\x42\x61ladiyaTelemetry\x12J\n\x0eStreamReadings\x12\x1a.baladiya.MunicipalReading\x1a\x1a.baladiya.IngestionSummary(\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0e\x62\x61ladiya.proto\x12\x08\x62\x61ladiya\"\xe4\x01\n\x10MunicipalReading\x12\x10\n\x08\x65vent_id\x18\x01 \x01(\t\x12\x14\n\x0cmilestone_id\x18\x02 \x01(\x03\x12\x13\n\x0bobserved_at\x18\x03 \x01(\t\x12\x19\n\x11observed_progress\x18\x04 \x01(\x01\x12#\n\x1bsimulated_disbursed_percent\x18\x05 \x01(\x01\x12\x10\n\x08latitude\x18\x06 \x01(\x01\x12\x11\n\tlongitude\x18\x07 \x01(\x01\x12\x1c\n\x14ground_truth_anomaly\x18\x08 \x01(\x08\x12\x10\n\x08scenario\x18\t \x01(\t\"}\n\x10IngestionSummary\x12\x10\n\x08\x61\x63\x63\x65pted\x18\x01 \x01(\x05\x12\x12\n\nduplicates\x18\x02 \x01(\x05\x12\x0f\n\x07message\x18\x03 \x01(\t\x12\x19\n\x11\x61nomaly_triggered\x18\x04 \x01(\x08\x12\x17\n\x0f\x61gent_thread_id\x18\x05 \x01(\t\"O\n\x0c\x41uditRequest\x12\x14\n\x0cmilestone_id\x18\x01 \x01(\x03\x12\x19\n\x11municipality_code\x18\x02 \x01(\t\x12\x0e\n\x06reason\x18\x03 \x01(\t\"C\n\rAuditResponse\x12\x0e\n\x06status\x18\x01 \x01(\t\x12\x0f\n\x07tx_hash\x18\x02 \x01(\t\x12\x11\n\tthread_id\x18\x03 \x01(\t2\xa6\x01\n\x11\x42\x61ladiyaTelemetry\x12J\n\x0eStreamReadings\x12\x1a.baladiya.MunicipalReading\x1a\x1a.baladiya.IngestionSummary(\x01\x12\x45\n\x12TriggerUrgentAudit\x12\x16.baladiya.AuditRequest\x1a\x17.baladiya.AuditResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,7 +34,11 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_MUNICIPALREADING']._serialized_start=29
   _globals['_MUNICIPALREADING']._serialized_end=257
   _globals['_INGESTIONSUMMARY']._serialized_start=259
-  _globals['_INGESTIONSUMMARY']._serialized_end=332
-  _globals['_BALADIYATELEMETRY']._serialized_start=334
-  _globals['_BALADIYATELEMETRY']._serialized_end=429
+  _globals['_INGESTIONSUMMARY']._serialized_end=384
+  _globals['_AUDITREQUEST']._serialized_start=386
+  _globals['_AUDITREQUEST']._serialized_end=465
+  _globals['_AUDITRESPONSE']._serialized_start=467
+  _globals['_AUDITRESPONSE']._serialized_end=534
+  _globals['_BALADIYATELEMETRY']._serialized_start=537
+  _globals['_BALADIYATELEMETRY']._serialized_end=703
 # @@protoc_insertion_point(module_scope)
