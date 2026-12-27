@@ -183,6 +183,7 @@
 
   <script>
     const TOKEN_KEY = "baladiya_portal_access";
+    const REFRESH_KEY = "baladiya_portal_refresh";
 
     function showStatus(text) {
       const box = document.getElementById("status-msg");
@@ -194,11 +195,34 @@
       document.getElementById("status-msg").classList.add("hidden");
     }
 
-    async function apiFetch(url, options = {}) {
+    async function refreshAccessToken() {
+      const refresh = localStorage.getItem(REFRESH_KEY);
+      if (!refresh) return null;
+      const resp = await fetch("/api/auth/refresh/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh }),
+      });
+      if (!resp.ok) return null;
+      const data = await resp.json().catch(() => ({}));
+      if (!data.access) return null;
+      localStorage.setItem(TOKEN_KEY, data.access);
+      return data.access;
+    }
+
+    async function apiFetch(url, options = {}, allowRefresh = true) {
       const token = localStorage.getItem(TOKEN_KEY);
       const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
       if (token) headers["Authorization"] = "Bearer " + token;
       const resp = await fetch(url, { ...options, headers });
+      if (resp.status === 401 && allowRefresh && !url.startsWith("/api/auth/")) {
+        const newAccess = await refreshAccessToken();
+        if (newAccess) {
+          return apiFetch(url, options, false);
+        }
+        logout();
+        throw new Error("Session expired (5-min JWT lifetime). Please sign in again.");
+      }
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         throw new Error(data.detail || JSON.stringify(data));
@@ -217,6 +241,7 @@
           body: JSON.stringify({ username, password }),
         });
         localStorage.setItem(TOKEN_KEY, tokens.access);
+        if (tokens.refresh) localStorage.setItem(REFRESH_KEY, tokens.refresh);
         await loadSession();
       } catch (err) {
         showStatus("Login failed: " + err.message);
@@ -225,6 +250,7 @@
 
     function logout() {
       localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(REFRESH_KEY);
       clearStatus();
       document.getElementById("login-section").classList.remove("hidden");
       document.getElementById("user-bar").classList.add("hidden");
@@ -239,6 +265,7 @@
         const me = await apiFetch("/api/auth/me/");
         if (me.role !== "COOP_MEMBER" && me.role !== "REGIONAL_AUDITOR") {
           localStorage.removeItem(TOKEN_KEY);
+          localStorage.removeItem(REFRESH_KEY);
           showStatus("This portal is reserved for Citizens (COOP_MEMBER) and Auditors (REGIONAL_AUDITOR).");
           return;
         }
