@@ -1,4 +1,13 @@
-"""Skill 3: Privacy-preserving Soulbound Residency & Quadratic/Tranche ZK Prover."""
+"""Skill 3: Privacy-preserving residency commitment and anti-Sybil nullifier.
+
+IMPORTANT: this module does **not** implement a zero-knowledge proof system.
+It computes:
+  * a deterministic SHA-256 nullifier per (citizen, municipality, year), and
+  * a salted SHA-256 commitment over the off-chain allocation.
+These are hash commitments.  There is no ZK circuit, no Groth16/PLONK proof,
+and no cryptographic range proof.  Any public-facing claim must say
+"salted hash commitment", not "zero-knowledge proof".
+"""
 
 import hashlib
 import os
@@ -7,14 +16,17 @@ from uuid import uuid4
 from .base_skill import BaseAgentSkill
 
 
-class ZKSoulboundResidencyVoterSkill(BaseAgentSkill):
-    """
-    Generates deterministic zero-knowledge salted commitments and anti-Sybil
-    soulbound residency nullifiers without exposing citizen identity or GPS on-chain.
+class ResidencyCommitmentSkill(BaseAgentSkill):
+    """Creates salted SHA-256 commitments and deterministic anti-Sybil nullifiers.
+
+    The privacy guarantee is limited to hiding the witness (citizen identifier
+    and allocation details) behind a hash preimage protected by a secret salt.
     """
 
-    skill_name = "ZKSoulboundResidencyVoterSkill"
+    skill_name = "ResidencyCommitmentSkill"
     MAX_QUADRATIC_CREDITS = 100
+    COMMITMENT_SCHEME = "SHA-256 salted hash commitment"
+    PROOF_TYPE = "hash_commitment_not_zk_proof"
 
     def compute_residency_nullifier(
         self,
@@ -26,8 +38,18 @@ class ZKSoulboundResidencyVoterSkill(BaseAgentSkill):
         """Compute deterministic anti-Sybil nullifier scoped to (municipality, year)."""
         if not citizen_identifier or not municipality_code:
             raise ValueError("Identifiant citoyen et code municipalité requis.")
-        secret = salt or os.getenv("ZK_NULLIFIER_SALT", "baladiya-soulbound-2026")
-        payload = f"SOULBOUND|{citizen_identifier}|{municipality_code.lower()}|{int(budget_year)}|{secret}"
+        secret = (salt or "").strip() or os.getenv("RESIDENCY_NULLIFIER_SECRET", "").strip()
+        if not secret or secret in {
+            "change-me-in-production",
+            "replace-with-high-entropy-secret",
+        }:
+            raise RuntimeError(
+                "RESIDENCY_NULLIFIER_SECRET must be configured with a high-entropy secret."
+            )
+        payload = (
+            f"NULLIFIER|{citizen_identifier}|{municipality_code.lower()}|"
+            f"{int(budget_year)}|{secret}"
+        )
         return "0x" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def execute(
@@ -37,16 +59,18 @@ class ZKSoulboundResidencyVoterSkill(BaseAgentSkill):
         municipality_code: str,
         governorate: str,
         budget_year: int = 2026,
-        residency_verified: bool = True,
+        residency_verified: bool = False,
         credits_used: int = 0,
         allocated_amount: float = 0.0,
         budget_cap: float = 10000.0,
-        thread_id: str = "baladiya-zk-001",
+        thread_id: str = "baladiya-commitment-001",
         anchor_on_chain: bool = False,
         witness_salt: str | None = None,
     ) -> dict:
         if not residency_verified:
-            raise ValueError("Preuve de résidence municipale requise (Soulbound check).")
+            raise ValueError(
+                "Vérification de résidence municipale requise avant l'émission d'un engagement."
+            )
         if credits_used < 0 or credits_used > self.MAX_QUADRATIC_CREDITS:
             raise ValueError(
                 f"Crédits quadratiques hors limite ({credits_used} > {self.MAX_QUADRATIC_CREDITS})."
@@ -70,12 +94,14 @@ class ZKSoulboundResidencyVoterSkill(BaseAgentSkill):
 
         result = {
             "skill": self.skill_name,
-            "voter_nullifier_hash": nullifier,
-            "zk_commitment_hash": commitment_hash,
+            "nullifier_hash": nullifier,
+            "commitment_hash": commitment_hash,
+            "commitment_scheme": self.COMMITMENT_SCHEME,
+            "is_zero_knowledge_proof": False,
             "tx_hash": "",
             "block_number": 0,
             "contract_address": "",
-            "network": "Off-Chain-ZK-Witness",
+            "network": "Off-Chain-Commitment",
             "is_verified_on_chain": False,
             "public_inputs": {
                 "municipality_code": municipality_code,
@@ -83,30 +109,34 @@ class ZKSoulboundResidencyVoterSkill(BaseAgentSkill):
                 "budget_year": int(budget_year),
                 "allocated_units": int(round(allocated_amount)),
                 "max_quota_units": int(round(budget_cap)),
-                "range_proof_valid": allocated_amount <= budget_cap,
-                "credit_cap_valid": credits_used <= self.MAX_QUADRATIC_CREDITS,
-                "soulbound_residency_valid": True,
+                "allocated_within_cap": allocated_amount <= budget_cap,
+                "credits_within_limit": credits_used <= self.MAX_QUADRATIC_CREDITS,
+                "residency_verified_offchain": True,
+                "commitment_scheme": self.COMMITMENT_SCHEME,
+                "is_zero_knowledge_proof": False,
+                "proof_type": self.PROOF_TYPE,
             },
         }
 
         if anchor_on_chain:
-            from contracts.web3_zk_client import anchor_commitment_on_anvil
+            from contracts.web3_ledger_client import anchor_commitment_on_anvil
 
             chain_receipt = anchor_commitment_on_anvil(
                 node_code=f"BALADIYA-{municipality_code.upper()}",
                 governorate=governorate,
                 agent_thread_id=thread_id,
                 approved_units=allocated_amount,
-                max_quota=max(1.0, budget_cap),
+                max_quota=max(0.0, budget_cap),
                 salt=effective_salt,
             )
             result.update({
-                "zk_commitment_hash": chain_receipt["zk_commitment_hash"],
-                "tx_hash": chain_receipt["tx_hash"],
-                "block_number": chain_receipt["block_number"],
+                "commitment_hash": chain_receipt["commitment_hash"],
+                "tx_hash": chain_receipt.get("tx_hash", ""),
+                "block_number": chain_receipt.get("block_number", 0),
                 "contract_address": chain_receipt.get("contract_address", ""),
                 "network": chain_receipt["network"],
-                "is_verified_on_chain": chain_receipt["is_verified_on_chain"],
+                "is_verified_on_chain": chain_receipt.get("is_verified_on_chain", False),
+                "anchor_error": chain_receipt.get("error"),
             })
 
         return result

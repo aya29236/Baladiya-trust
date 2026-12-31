@@ -1,108 +1,12 @@
 from decimal import Decimal
 
 from django.conf import settings
-from django.contrib.auth.models import AbstractUser, UserManager
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.core.validators import MaxValueValidator
-from django.core.validators import MinValueValidator, MaxValueValidator
 from django.utils import timezone
 
-
-class Municipality(models.Model):
-    name = models.CharField("Nom", max_length=120)
-    governorate = models.CharField("Gouvernorat", max_length=64)
-    code = models.SlugField("Code", max_length=32, unique=True)
-
-    class Meta:
-        ordering = ["name"]
-        verbose_name = "Municipalité"
-        verbose_name_plural = "Municipalités"
-
-    def __str__(self):
-        return self.name
-
-
-class StakeholderUserManager(UserManager):
-    def create_superuser(
-        self, username, email=None, password=None, **extra_fields
-    ):
-        extra_fields.setdefault("role", "NATIONAL_ADMIN")
-
-        return super().create_superuser(
-            username, email, password, **extra_fields
-        )
-
-
-class StakeholderUser(AbstractUser):
-    class Role(models.TextChoices):
-        COOP_MEMBER = "COOP_MEMBER", "Citoyen"
-        REGIONAL_AUDITOR = "REGIONAL_AUDITOR", "Auditeur municipal"
-        NATIONAL_ADMIN = "NATIONAL_ADMIN", "Administrateur national"
-        AGENT_SERVICE = "AGENT_SERVICE", "Compte agent"
-
-    role = models.CharField(
-        max_length=24,
-        choices=Role.choices,
-        default=Role.COOP_MEMBER,
-    )
-
-    municipality = models.ForeignKey(
-        Municipality,
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="users",
-    )
-
-    governorate = models.CharField(max_length=64, blank=True)
-    wallet_address = models.CharField(max_length=42, blank=True)
-    preferred_dialect = models.CharField(
-        max_length=16,
-        default="ar-TN",
-    )
-
-    objects = StakeholderUserManager()
-
-
-class BudgetEnvelope(models.Model):
-    municipality = models.ForeignKey(
-        Municipality,
-        on_delete=models.PROTECT,
-        related_name="budget_envelopes",
-        verbose_name="Municipalité",
-    )
-
-    year = models.PositiveSmallIntegerField("Année")
-
-    total_amount = models.DecimalField(
-        "Montant de l'enveloppe (TND)",
-        max_digits=12,
-        decimal_places=3,
-        validators=[MinValueValidator(Decimal("0.001"))],
-    )
-
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-year", "municipality__name"]
-        verbose_name = "Enveloppe budgétaire"
-        verbose_name_plural = "Enveloppes budgétaires"
-
-        constraints = [
-            models.UniqueConstraint(
-                fields=["municipality", "year"],
-                name="unique_municipality_budget_year",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(total_amount__gt=0),
-                name="budget_total_amount_positive",
-            ),
-        ]
-
-    def __str__(self):
-        return f"{self.municipality.name} - {self.year}"
+from .organization import BudgetEnvelope, StakeholderUser
 
 
 class CitizenProposal(models.Model):
@@ -113,7 +17,7 @@ class CitizenProposal(models.Model):
         REJECTED = "REJECTED", "Refusée"
 
     municipality = models.ForeignKey(
-        Municipality,
+        "tunisovereign_core.Municipality",
         on_delete=models.PROTECT,
         related_name="proposals",
     )
@@ -187,6 +91,8 @@ class CitizenProposal(models.Model):
 
     def __str__(self):
         return self.title
+
+
 class Contribution(models.Model):
     proposal = models.ForeignKey(
         CitizenProposal,
@@ -262,6 +168,8 @@ class Contribution(models.Model):
 
     def __str__(self):
         return f"{self.contributor.username} - {self.amount} TND"
+
+
 class WorksProject(models.Model):
     class Status(models.TextChoices):
         PLANNED = "PLANNED", "Planifié"
@@ -401,6 +309,8 @@ class Milestone(models.Model):
             f"{self.project.reference} - "
             f"{self.sequence}: {self.title}"
         )
+
+
 class InspectionReport(models.Model):
     milestone = models.ForeignKey(
         Milestone,
@@ -521,6 +431,8 @@ class InspectionReport(models.Model):
             f"Inspection du jalon {self.milestone_id}"
             f" - {self.observed_progress} %"
         )
+
+
 class InspectionReview(models.Model):
     class Decision(models.TextChoices):
         VALIDATED = "VALIDATED", "Constat validé"
@@ -566,6 +478,8 @@ class InspectionReview(models.Model):
 
     def __str__(self):
         return f"Inspection {self.inspection_id} : {self.decision}"
+
+
 class ProposalSimilarityReview(models.Model):
     class Decision(models.TextChoices):
         CONFIRMED = "CONFIRMED", "Même besoin"
@@ -657,6 +571,8 @@ class ProposalSimilarityReview(models.Model):
             f"Propositions {self.proposal_a_id}/"
             f"{self.proposal_b_id}: {self.decision}"
         )
+
+
 class QuadraticVote(models.Model):
     budget = models.ForeignKey(
         BudgetEnvelope,
@@ -730,282 +646,3 @@ class QuadraticVote(models.Model):
             f"{self.voter_id} / proposition "
             f"{self.proposal_id}: {self.votes} voix"
         )
-class MilestoneValidation(models.Model):
-    milestone = models.OneToOneField(
-        Milestone,
-        on_delete=models.PROTECT,
-        related_name="validation",
-    )
-
-    inspection = models.ForeignKey(
-        InspectionReport,
-        on_delete=models.PROTECT,
-        related_name="milestone_validations",
-    )
-
-    validated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="milestone_validations",
-    )
-
-    comment = models.TextField(max_length=2000)
-
-    validated_at = models.DateTimeField(auto_now_add=True)
-
-    def __str__(self):
-        return f"Validation du jalon {self.milestone_id}"
-class ProjectFundingPlan(models.Model):
-    project = models.OneToOneField(
-        WorksProject,
-        on_delete=models.PROTECT,
-        related_name="funding_plan",
-    )
-
-    budget = models.ForeignKey(
-        BudgetEnvelope,
-        on_delete=models.PROTECT,
-        related_name="funding_plans",
-    )
-
-    direct_amount = models.DecimalField(
-        max_digits=12, decimal_places=3,
-    )
-
-    matching_amount = models.DecimalField(
-        max_digits=12, decimal_places=3,
-    )
-
-    total_amount = models.DecimalField(
-        max_digits=12, decimal_places=3,
-    )
-
-    schedule = models.JSONField(default=list)
-
-    authorized_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="authorized_funding_plans",
-    )
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    simulation_only = models.BooleanField(
-        default=True,
-        editable=False,
-    )
-
-    class Meta:
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(
-                    direct_amount__gte=0,
-                    matching_amount__gte=0,
-                    total_amount__gt=0,
-                ),
-                name="funding_plan_amounts_valid",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(
-                    total_amount=(
-                        models.F("direct_amount")
-                        + models.F("matching_amount")
-                    )
-                ),
-                name="funding_plan_total_valid",
-            ),
-        ]
-
-
-class FundingTranche(models.Model):
-    plan = models.ForeignKey(
-        ProjectFundingPlan,
-        on_delete=models.PROTECT,
-        related_name="tranches",
-    )
-
-    validation = models.OneToOneField(
-        MilestoneValidation,
-        on_delete=models.PROTECT,
-        related_name="funding_tranche",
-    )
-
-    amount = models.DecimalField(
-        max_digits=12,
-        decimal_places=3,
-    )
-
-    authorized_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="authorized_funding_tranches",
-    )
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    simulation_only = models.BooleanField(
-        default=True,
-        editable=False,
-    )
-
-    class Meta:
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(amount__gt=0),
-                name="funding_tranche_amount_positive",
-            ),
-        ]
-class MunicipalTelemetryReading(models.Model):
-    event_id = models.UUIDField(primary_key=True, editable=False)
-    milestone = models.ForeignKey(
-        Milestone, on_delete=models.PROTECT,
-        related_name="telemetry_readings",
-    )
-    reported_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
-        related_name="telemetry_readings",
-    )
-    observed_at = models.DateTimeField(db_index=True)
-    observed_progress = models.DecimalField(max_digits=5, decimal_places=2)
-    simulated_disbursed_percent = models.DecimalField(max_digits=5, decimal_places=2)
-    latitude = models.DecimalField(max_digits=9, decimal_places=6)
-    longitude = models.DecimalField(max_digits=9, decimal_places=6)
-    ground_truth_anomaly = models.BooleanField(default=False)
-    scenario = models.CharField(max_length=32)
-    payload_sha256 = models.CharField(max_length=64, editable=False)
-    source = models.CharField(max_length=16, default="SIMULATOR", editable=False)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["observed_at", "event_id"]
-        indexes = [models.Index(fields=["milestone", "observed_at"])]
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(
-                    observed_progress__gte=0, observed_progress__lte=100,
-                    simulated_disbursed_percent__gte=0,
-                    simulated_disbursed_percent__lte=100,
-                ),
-                name="telemetry_percentages_valid",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(
-                    latitude__gte=-90, latitude__lte=90,
-                    longitude__gte=-180, longitude__lte=180,
-                ),
-                name="telemetry_coordinates_valid",
-            ),
-        ]
-
-
-class AnomalyAndForecastEvent(models.Model):
-    class Severity(models.TextChoices):
-        LOW = "LOW", "Low"
-        MEDIUM = "MEDIUM", "Medium"
-        CRITICAL = "CRITICAL", "Critical Progress Lag / GPS Outlier"
-
-    milestone = models.ForeignKey(
-        Milestone,
-        on_delete=models.PROTECT,
-        related_name="anomalies",
-        null=True,
-        blank=True,
-    )
-    municipality = models.ForeignKey(
-        Municipality,
-        on_delete=models.PROTECT,
-        related_name="anomalies",
-        null=True,
-        blank=True,
-    )
-    detected_at = models.DateTimeField(auto_now_add=True)
-    anomaly_type = models.CharField(max_length=64)
-    severity = models.CharField(max_length=16, choices=Severity.choices)
-    isolation_forest_score = models.FloatField()
-    disbursement_lag_pct = models.FloatField(default=0.0)
-    geo_distance_km = models.FloatField(default=0.0)
-    forecasted_lag_24h = models.FloatField(default=0.0)
-    precision_snapshot = models.FloatField(null=True, blank=True)
-    recall_snapshot = models.FloatField(null=True, blank=True)
-    f1_snapshot = models.FloatField(null=True, blank=True)
-
-    class Meta:
-        ordering = ["-detected_at"]
-        indexes = [
-            models.Index(fields=["severity", "-detected_at"]),
-            models.Index(fields=["milestone", "-detected_at"]),
-        ]
-
-    def __str__(self):
-        return f"{self.anomaly_type} ({self.severity})"
-
-
-class AgentLoopExecution(models.Model):
-    thread_id = models.CharField(max_length=64, db_index=True)
-    municipality = models.ForeignKey(
-        Municipality,
-        on_delete=models.PROTECT,
-        related_name="agent_executions",
-        null=True,
-        blank=True,
-    )
-    proposal = models.ForeignKey(
-        CitizenProposal,
-        on_delete=models.PROTECT,
-        related_name="agent_executions",
-        null=True,
-        blank=True,
-    )
-    trigger_source = models.CharField(max_length=64)
-    darja_transcript = models.TextField(blank=True)
-    parsed_intent_json = models.JSONField(default=dict)
-    mcp_tools_invoked = models.JSONField(default=list)
-    skills_executed = models.JSONField(default=list)
-    policy_violations = models.JSONField(default=list)
-    retry_count = models.PositiveSmallIntegerField(default=0)
-    human_approved = models.BooleanField(default=False)
-    final_recommendation = models.TextField()
-    confidence_score = models.FloatField(default=0.85)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-created_at"]
-        indexes = [models.Index(fields=["thread_id", "-created_at"])]
-
-    def __str__(self):
-        return f"{self.thread_id} ({self.trigger_source})"
-
-
-class OnChainZKReceipt(models.Model):
-    agent_execution = models.OneToOneField(
-        AgentLoopExecution,
-        on_delete=models.CASCADE,
-        related_name="zk_receipt",
-    )
-    zk_commitment_hash = models.CharField(max_length=66, unique=True)
-    voter_nullifier_hash = models.CharField(max_length=66, blank=True)
-    public_inputs_json = models.JSONField(default=dict)
-    tx_hash = models.CharField(max_length=66, unique=True)
-    contract_address = models.CharField(max_length=42, blank=True)
-    block_number = models.PositiveIntegerField(default=0)
-    network_name = models.CharField(max_length=64, default="Foundry-Anvil-Local")
-    is_verified_on_chain = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-created_at"]
-
-    def __str__(self):
-        return f"{self.tx_hash[:14]}... ({self.network_name})"
-
-
-class ExternalContextEvent(models.Model):
-    source = models.CharField(max_length=64, default="n8n-open-meteo")
-    governorate = models.CharField(max_length=64, db_index=True)
-    municipality_code = models.CharField(max_length=32, blank=True)
-    payload_json = models.JSONField(default=dict)
-    received_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-received_at"]
-
-    def __str__(self):
-        return f"{self.source} - {self.governorate}"

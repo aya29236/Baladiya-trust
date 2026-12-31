@@ -22,7 +22,7 @@ from .models import (
     CitizenProposal,
     Milestone,
     Municipality,
-    OnChainZKReceipt,
+    OnChainCommitmentReceipt,
     QuadraticVote,
     StakeholderUser,
     WorksProject,
@@ -43,7 +43,7 @@ class AnomalyNode:
     disbursement_lag_pct: float
     geo_distance_km: float
     forecasted_lag_24h: float
-    isolation_forest_score: float
+    isolation_forest_score: float | None
 
 
 @strawberry.type
@@ -78,10 +78,12 @@ class BudgetEnvelopeNode:
 
 
 @strawberry.type
-class ZKReceiptNode:
+class CommitmentReceiptNode:
     id: strawberry.ID
-    zk_commitment_hash: str
-    voter_nullifier_hash: str
+    commitment_hash: str
+    nullifier_hash: str
+    commitment_scheme: str
+    is_zero_knowledge_proof: bool
     tx_hash: str
     contract_address: str
     block_number: int
@@ -94,13 +96,16 @@ class AgentExecutionNode:
     id: strawberry.ID
     thread_id: str
     trigger_source: str
+    status: str
     darja_transcript: str
     retry_count: int
     final_recommendation: str
-    confidence_score: float
+    confidence_score: float | None
+    human_approved: bool
+    human_approver: str
 
     @strawberry.field
-    async def zk_receipt(self, info: Info) -> ZKReceiptNode | None:
+    async def commitment_receipt(self, info: Info) -> CommitmentReceiptNode | None:
         return await info.context["execution_receipts"].load(int(self.id))
 
 
@@ -191,8 +196,9 @@ def budget_batch(keys):
 def execution_batch(keys):
     grouped = defaultdict(list)
     for row in AgentLoopExecution.objects.filter(municipality_id__in=keys).order_by("-created_at").values(
-        "pk", "municipality_id", "thread_id", "trigger_source",
+        "pk", "municipality_id", "thread_id", "trigger_source", "status",
         "darja_transcript", "retry_count", "final_recommendation", "confidence_score",
+        "human_approved", "human_approver",
     ):
         if len(grouped[row["municipality_id"]]) < 10:
             grouped[row["municipality_id"]].append(
@@ -200,10 +206,13 @@ def execution_batch(keys):
                     id=strawberry.ID(str(row["pk"])),
                     thread_id=row["thread_id"],
                     trigger_source=row["trigger_source"],
+                    status=row["status"],
                     darja_transcript=row["darja_transcript"],
                     retry_count=row["retry_count"],
                     final_recommendation=row["final_recommendation"],
                     confidence_score=row["confidence_score"],
+                    human_approved=row["human_approved"],
+                    human_approver=row["human_approver"],
                 )
             )
     return [grouped.get(key, []) for key in keys]
@@ -211,15 +220,17 @@ def execution_batch(keys):
 
 @sync_to_async(thread_sensitive=True)
 def receipt_batch(keys):
-    rows = OnChainZKReceipt.objects.filter(agent_execution_id__in=keys).values(
-        "pk", "agent_execution_id", "zk_commitment_hash", "voter_nullifier_hash",
+    rows = OnChainCommitmentReceipt.objects.filter(agent_execution_id__in=keys).values(
+        "pk", "agent_execution_id", "commitment_hash", "nullifier_hash",
         "tx_hash", "contract_address", "block_number", "network_name", "is_verified_on_chain",
     )
     by_exec = {
-        row["agent_execution_id"]: ZKReceiptNode(
+        row["agent_execution_id"]: CommitmentReceiptNode(
             id=strawberry.ID(str(row["pk"])),
-            zk_commitment_hash=row["zk_commitment_hash"],
-            voter_nullifier_hash=row["voter_nullifier_hash"],
+            commitment_hash=row["commitment_hash"],
+            nullifier_hash=row["nullifier_hash"],
+            commitment_scheme="SHA-256 salted hash commitment",
+            is_zero_knowledge_proof=False,
             tx_hash=row["tx_hash"],
             contract_address=row["contract_address"],
             block_number=row["block_number"],
@@ -360,10 +371,13 @@ def fetch_executions(user, first=20):
             id=strawberry.ID(str(e.pk)),
             thread_id=e.thread_id,
             trigger_source=e.trigger_source,
+            status=e.status,
             darja_transcript=e.darja_transcript,
             retry_count=e.retry_count,
             final_recommendation=e.final_recommendation,
             confidence_score=e.confidence_score,
+            human_approved=e.human_approved,
+            human_approver=e.human_approver,
         )
         for e in qs[:first]
     ]

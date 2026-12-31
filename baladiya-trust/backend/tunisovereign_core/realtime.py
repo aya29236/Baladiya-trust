@@ -27,7 +27,7 @@ def broadcast_live_event(event_type: str, payload: dict) -> None:
             },
         )
     except Exception as exc:
-        LOGGER.debug("Channels broadcast skipped: %s", exc)
+        LOGGER.warning("Channels broadcast failed for %s: %s", event_type, exc, exc_info=True)
 
 
 def notify_n8n_boundary(event_type: str, payload: dict) -> bool:
@@ -41,7 +41,14 @@ def notify_n8n_boundary(event_type: str, payload: dict) -> bool:
             json={"event_type": event_type, **payload},
             timeout=2.0,
         )
-        return 200 <= response.status_code < 300
-    except Exception as exc:
-        LOGGER.debug("n8n webhook dispatch skipped: %s", exc)
+        if not 200 <= response.status_code < 300:
+            LOGGER.warning(
+                "n8n webhook dispatch for %s returned HTTP %s",
+                event_type,
+                response.status_code,
+            )
+            return False
+        return True
+    except requests.RequestException as exc:
+        LOGGER.warning("n8n webhook dispatch failed for %s: %s", event_type, exc)
         return False

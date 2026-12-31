@@ -1,13 +1,18 @@
-"""Django Channels WebSocket consumer for real-time Baladiya-Trust telemetry & ZK events."""
+"""Django Channels WebSocket consumer for real-time Baladiya-Trust telemetry & commitment events."""
 
+import logging
 from urllib.parse import parse_qs
 
 from asgiref.sync import sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 
 from .models import StakeholderUser
 from .realtime import BALADIYA_STREAM_GROUP
+
+LOGGER = logging.getLogger("baladiya.ws")
 
 
 @sync_to_async(thread_sensitive=True)
@@ -19,8 +24,17 @@ def _authenticate_ws_token(raw_token: str):
         validated = auth.get_validated_token(raw_token)
         user = auth.get_user(validated)
         if user.role in StakeholderUser.Role.values:
+            user._ws_municipality_code = (
+                user.municipality.code
+                if user.municipality_id and getattr(user, "municipality", None)
+                else None
+            )
             return user
+    except (InvalidToken, TokenError, AuthenticationFailed) as exc:
+        LOGGER.info("Rejected WebSocket token: %s", exc)
+        return None
     except Exception:
+        LOGGER.exception("Unexpected error while validating WebSocket token")
         return None
     return None
 
@@ -41,6 +55,7 @@ class BaladiyaStreamConsumer(AsyncJsonWebsocketConsumer):
             return
 
         self.user = user
+        self.municipality_code = getattr(user, "_ws_municipality_code", None)
         await self.channel_layer.group_add(BALADIYA_STREAM_GROUP, self.channel_name)
         await self.accept()
         await self.send_json({
@@ -60,8 +75,23 @@ class BaladiyaStreamConsumer(AsyncJsonWebsocketConsumer):
         if content.get("action") == "ping":
             await self.send_json({"event_type": "pong", "payload": {}})
 
+    def _can_receive(self, payload: dict) -> bool:
+        if self.user.role == StakeholderUser.Role.NATIONAL_ADMIN:
+            return True
+        event_muni = payload.get("municipality_code")
+        if event_muni and self.municipality_code:
+            return str(event_muni).lower() == str(self.municipality_code).lower()
+        event_muni_id = payload.get("municipality_id")
+        if event_muni_id is not None:
+            return int(event_muni_id) == int(self.user.municipality_id or 0)
+        # Events without municipality metadata are not broadcast to scoped users.
+        return False
+
     async def baladiya_event(self, event):
+        payload = event.get("payload", {})
+        if not self._can_receive(payload):
+            return
         await self.send_json({
             "event_type": event.get("event_type"),
-            "payload": event.get("payload", {}),
+            "payload": payload,
         })

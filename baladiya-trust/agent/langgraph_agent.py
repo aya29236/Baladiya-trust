@@ -2,12 +2,14 @@
 Baladiya-Trust Stateful Cyclic LangGraph Agent Loop (ReAct + Plan-and-Solve + Human Gate).
 
 Integrates:
-- LangGraph StateGraph with conditional self-correction cycle & Human/Contract Gate
-- PostgreSQL checkpointing via PostgresSaver (with MemorySaver fallback)
+- LangGraph StateGraph with a bounded self-correction cycle that never mutates
+  telemetry or anomaly data to pass a policy gate
+- PostgreSQL checkpointing via PostgresSaver (with in-process MemorySaver fallback)
 - Groq LLM inference (openai/gpt-oss-120b with bind_tools ReAct + whisper-large-v3 Darja STT)
 - Custom Python FastMCP Server tools (baladiya_mcp.py)
-- 3 Modular Agent Skills (DarjaProposalClustererSkill, QuadraticFundingMathSkill, ZKSoulboundResidencyVoterSkill)
-- Real Web3.py + Foundry Anvil ZK commitment anchoring + Django ORM persistence + Channels/n8n alerts
+- 3 Modular Agent Skills (DarjaProposalClustererSkill, QuadraticFundingMathSkill,
+  ResidencyCommitmentSkill -- salted SHA-256 commitments, NOT zero-knowledge proofs)
+- Real Web3.py + Foundry Anvil salted-commitment anchoring + Django ORM persistence
 """
 
 from contextlib import contextmanager
@@ -42,7 +44,7 @@ from tunisovereign_core.ml_anomaly import (  # noqa: E402
 )
 from tunisovereign_core.proposal_clusterer_skill import DarjaProposalClustererSkill  # noqa: E402
 from tunisovereign_core.realtime import broadcast_live_event, notify_n8n_boundary  # noqa: E402
-from tunisovereign_core.zk_voter_skill import ZKSoulboundResidencyVoterSkill  # noqa: E402
+from tunisovereign_core.residency_commitment_skill import ResidencyCommitmentSkill  # noqa: E402
 
 
 class BaladiyaAgentState(TypedDict, total=False):
@@ -55,6 +57,9 @@ class BaladiyaAgentState(TypedDict, total=False):
     proposal_id: int | None
     milestone_id: int | None
     credits_used: int
+    residency_verified: bool
+    site_lat: float | None
+    site_lon: float | None
     darja_input: str
     telemetry_readings: list[dict]
     candidate_proposals: list[dict]
@@ -66,12 +71,17 @@ class BaladiyaAgentState(TypedDict, total=False):
     compliance_ok: bool
     retry_count: int
     max_retries: int
+    tranche_frozen_by_agent: bool
     require_human_approval: bool
     human_approved: bool
+    human_approver: str
+    human_decision: str
+    human_decision_note: str
     awaiting_approval: bool
+    execution_status: str
     approved_amount_tnd: float
     budget_cap_tnd: float
-    zk_receipt: dict
+    commitment_receipt: dict
     skills_trace: List[str]
     mcp_tools_invoked: List[str]
     llm_reasoning: str
@@ -182,6 +192,7 @@ def intake_darja_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
             parsed.update({k: v for k, v in llm_json.items() if v})
             parsed["llm_provider"] = f"groq:{os.getenv('GROQ_MODEL', 'openai/gpt-oss-120b')}"
         except Exception as exc:
+            LOGGER.warning("Groq Darja intent parsing failed; using heuristic fallback: %s", exc, exc_info=True)
             parsed["llm_warning"] = str(exc)
 
     skills = list(state.get("skills_trace", []))
@@ -248,9 +259,10 @@ def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
                         allocation.update(tool_out)
                     messages.append(ToolMessage(content=json.dumps(tool_out), tool_call_id=tc["id"]))
                 except Exception as tool_exc:
+                    LOGGER.warning("MCP tool %s failed: %s", tc.get("name"), tool_exc, exc_info=True)
                     messages.append(ToolMessage(content=f"ERROR: {tool_exc}", tool_call_id=tc["id"]))
-        except Exception:
-            pass
+        except Exception as exc:
+            LOGGER.warning("ReAct tool-calling step failed; falling back to direct MCP call: %s", exc, exc_info=True)
 
     if not allocation:
         try:
@@ -265,24 +277,21 @@ def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
                 allocation["budget_meta"] = budget_meta
                 mcp_tools.append("BaladiyaTreasuryMCP::simulate_quadratic_funding")
         except Exception as exc:
-            qf_skill = QuadraticFundingMathSkill()
-            qf_res = qf_skill.execute({"citoyen_1": "25.000", "citoyen_2": "25.000", "citoyen_3": "25.000"})
+            LOGGER.exception("MCP treasury lookup failed for municipality=%s year=%s", muni_code, year)
             allocation = {
-                "status": "SIMULATION_ONLY_FALLBACK",
+                "status": "MCP_UNAVAILABLE",
                 "municipality_code": muni_code,
-                "matching_pool": "10000.000",
-                "simulated_matching": str(qf_res["theoretical_matching"]),
-                "simulated_total": str(qf_res["direct_contributions"] + qf_res["theoretical_matching"]),
-                "contributors_count": qf_res["contributors_count"],
-                "mcp_fallback_reason": str(exc),
+                "matching_pool": "0.000",
+                "simulated_total": "0.000",
+                "error": str(exc),
             }
-            mcp_tools.append("BaladiyaTreasuryMCP::fallback_qf_simulation")
+            mcp_tools.append("BaladiyaTreasuryMCP::unavailable")
 
     skills.append("QuadraticFundingMathSkill")
     approved_amount = float(
-        Decimal(str(allocation.get("simulated_total") or allocation.get("total_matching_simulated") or "225.0"))
+        Decimal(str(allocation.get("simulated_total") or allocation.get("total_matching_simulated") or "0"))
     )
-    budget_cap = float(Decimal(str(allocation.get("matching_pool") or "10000.0")))
+    budget_cap = float(Decimal(str(allocation.get("matching_pool") or "0")))
 
     return {
         "mcp_allocation": allocation,
@@ -294,8 +303,11 @@ def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
 
 
 def ml_audit_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
-    """Node 3: Run BaladiyaAnomalyEngine (IsolationForest + Rolling Z-Score + Forecast)."""
-    engine = BaladiyaAnomalyEngine()
+    """Node 3: Run BaladiyaAnomalyEngine (fitted model if available + deterministic rules).
+
+    No synthetic readings are injected when telemetry is absent: the node
+    returns an explicit NO_TELEMETRY report and the policy gate fails closed.
+    """
     readings = state.get("telemetry_readings")
 
     if not readings and state.get("milestone_id") is not None:
@@ -316,45 +328,69 @@ def ml_audit_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
             )
             if db_rows:
                 readings = db_rows
-        except Exception:
-            readings = None
+        except Exception as exc:
+            LOGGER.exception("Failed loading telemetry for milestone_id=%s", state.get("milestone_id"))
+            return {
+                "anomaly_report": {
+                    "status": "TELEMETRY_LOAD_ERROR",
+                    "error": str(exc),
+                    "latest_reading": None,
+                    "forecast_lag_next_horizon_pct": None,
+                    "metrics": {},
+                    "model_status": "unavailable",
+                    "ml_model_applied": False,
+                    "total_readings": 0,
+                    "total_anomalies_detected": 0,
+                    "anomalies": [],
+                }
+            }
 
     if readings:
-        report = engine.analyze_readings(readings)
-    else:
-        benchmark = engine.fit_and_evaluate_synthetic_benchmark()
-        report = {
-            "latest_reading": {
-                "observed_progress": 42.0,
-                "simulated_disbursed_percent": 45.0,
-                "disbursement_lag_pct": 3.0,
-                "geo_distance_km": 0.12,
-                "isolation_forest_score": 0.04,
-                "is_anomaly": False,
-                "anomaly_type": "NORMAL",
-                "severity": "LOW",
-            },
-            "forecast_lag_next_horizon_pct": benchmark["forecast_lag_next_horizon_pct"],
-            "metrics": benchmark,
-        }
+        engine = BaladiyaAnomalyEngine()
+        report = engine.analyze_readings(
+            readings,
+            site_lat=state.get("site_lat"),
+            site_lon=state.get("site_lon"),
+        )
+        report["status"] = "AVAILABLE"
+        return {"anomaly_report": report}
 
-    return {"anomaly_report": report}
+    return {
+        "anomaly_report": {
+            "status": "NO_TELEMETRY",
+            "latest_reading": None,
+            "forecast_lag_next_horizon_pct": None,
+            "metrics": {},
+            "model_status": "not_run_no_telemetry",
+            "ml_model_applied": False,
+            "total_readings": 0,
+            "total_anomalies_detected": 0,
+            "anomalies": [],
+        }
+    }
 
 
 def policy_gate_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     """Node 4: Check budget ceiling and milestone progress/GPS compliance."""
-    latest = state.get("anomaly_report", {}).get("latest_reading", {})
-    lag = float(latest.get("disbursement_lag_pct", 0.0))
-    geo_km = float(latest.get("geo_distance_km", 0.0))
+    report = state.get("anomaly_report") or {}
+    latest = report.get("latest_reading")
     approved = float(state.get("approved_amount_tnd", 0.0))
     cap = float(state.get("budget_cap_tnd", 0.0))
+    mcp_status = str((state.get("mcp_allocation") or {}).get("status", ""))
 
     violations: list[str] = []
-    if lag > CRITICAL_LAG_THRESHOLD_PCT:
-        violations.append(f"PROGRESS_LAG ({lag:.1f}% > {CRITICAL_LAG_THRESHOLD_PCT:.1f}%)")
-    if geo_km > CRITICAL_GEO_DRIFT_KM:
-        violations.append(f"LOCATION_OUTLIER ({geo_km:.2f}km > {CRITICAL_GEO_DRIFT_KM:.1f}km)")
-    if approved > cap:
+    if report.get("status") != "AVAILABLE" or not isinstance(latest, dict):
+        violations.append("MISSING_TELEMETRY")
+    else:
+        lag = latest.get("disbursement_lag_pct")
+        geo_km = latest.get("geo_distance_km")
+        if lag is not None and float(lag) > CRITICAL_LAG_THRESHOLD_PCT:
+            violations.append(f"PROGRESS_LAG ({float(lag):.1f}% > {CRITICAL_LAG_THRESHOLD_PCT:.1f}%)")
+        if geo_km is not None and float(geo_km) > CRITICAL_GEO_DRIFT_KM:
+            violations.append(f"LOCATION_OUTLIER ({float(geo_km):.2f}km > {CRITICAL_GEO_DRIFT_KM:.1f}km)")
+    if mcp_status == "MCP_UNAVAILABLE":
+        violations.append("MCP_DATA_UNAVAILABLE")
+    if cap <= 0 or approved > cap:
         violations.append(f"BUDGET_CAP_EXCEEDED ({approved:.2f} > {cap:.2f} TND)")
 
     return {
@@ -365,96 +401,165 @@ def policy_gate_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
 
 def _route_after_policy_gate(
     state: BaladiyaAgentState,
-) -> Literal["replan_cap", "await_human", "zk_settlement"]:
+) -> Literal["replan_cap", "blocked_policy", "await_human", "anchor_settlement"]:
     if not state.get("compliance_ok", False):
         if int(state.get("retry_count", 0)) < int(state.get("max_retries", 1)):
             return "replan_cap"
-    if state.get("require_human_approval", False) and not state.get("human_approved", False):
+        return "blocked_policy"
+    if state.get("require_human_approval", True) and not state.get("human_approved", False):
         return "await_human"
-    return "zk_settlement"
+    return "anchor_settlement"
 
 
 def replan_cap_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
-    """Self-correction loop node: cap tranche disbursement & re-evaluate compliance."""
+    """Self-correction loop node.
+
+    Only the *action* (disbursement amount) is adjusted.  The anomaly report and
+    telemetry-derived readings are never mutated, so unresolved field anomalies
+    continue to fail the policy gate and are blocked/frozen for human review.
+    """
     retries = int(state.get("retry_count", 0)) + 1
-    cap = float(state.get("budget_cap_tnd", 10000.0))
+    cap = float(state.get("budget_cap_tnd", 0.0))
     current_amount = float(state.get("approved_amount_tnd", 0.0))
+    violations = list(state.get("policy_violations", []))
 
-    has_field_anomaly = any(
-        "PROGRESS_LAG" in v or "LOCATION_OUTLIER" in v for v in state.get("policy_violations", [])
+    has_budget_violation = any(v.startswith("BUDGET_CAP_EXCEEDED") for v in violations)
+    has_field_violation = any(
+        v.startswith(("PROGRESS_LAG", "LOCATION_OUTLIER", "MISSING_TELEMETRY", "MCP_DATA_UNAVAILABLE"))
+        for v in violations
     )
-    adjusted_amount = 0.0 if has_field_anomaly else min(current_amount, cap)
 
-    adjusted_report = dict(state.get("anomaly_report", {}))
-    latest = dict(adjusted_report.get("latest_reading", {}))
-    if has_field_anomaly:
-        latest["tranche_frozen_by_agent"] = True
-        latest["disbursement_lag_pct"] = 0.0
-        latest["geo_distance_km"] = 0.0
-    adjusted_report["latest_reading"] = latest
+    adjusted_amount = current_amount
+    if has_budget_violation:
+        adjusted_amount = min(current_amount, max(cap, 0.0))
+    if has_field_violation:
+        adjusted_amount = 0.0
 
+    frozen = bool(state.get("tranche_frozen_by_agent", False) or has_field_violation)
     return {
         "retry_count": retries,
         "approved_amount_tnd": adjusted_amount,
-        "anomaly_report": adjusted_report,
+        "tranche_frozen_by_agent": frozen,
         "llm_reasoning": (
-            f"Self-correction cycle #{retries}: Violations {state.get('policy_violations')} detected; "
-            f"tranche adjusted to {adjusted_amount:.2f} TND before ZK audit anchoring."
+            f"Self-correction cycle #{retries}: violations {violations} unchanged from telemetry; "
+            f"disbursement action adjusted to {adjusted_amount:.2f} TND"
+            f"{' (tranche frozen)' if frozen else ''}. Telemetry data was not modified."
+        ),
+    }
+
+
+def blocked_policy_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
+    """Terminal node for policy violations that cannot be auto-corrected."""
+    violations = state.get("policy_violations", [])
+    return {
+        "awaiting_approval": False,
+        "execution_status": "BLOCKED",
+        "commitment_receipt": {
+            "status": "BLOCKED_POLICY_VIOLATION",
+            "commitment_hash": "",
+            "tx_hash": "",
+            "is_verified_on_chain": False,
+        },
+        "final_explanation": (
+            f"[Baladiya-Trust | Thread {state.get('thread_id')}] "
+            f"Blocked by policy gate: {'; '.join(violations) or 'policy violation'}. "
+            "No on-chain commitment was anchored."
         ),
     }
 
 
 def await_human_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
-    """Human-in-the-Loop Gate: pause settlement until auditor/admin confirms."""
+    """Human-in-the-Loop Gate: pause settlement until an auditor/admin decides."""
     return {
         "awaiting_approval": True,
-        "zk_receipt": {
+        "execution_status": "AWAITING_APPROVAL",
+        "commitment_receipt": {
             "status": "AWAITING_HUMAN_APPROVAL",
+            "commitment_hash": "",
+            "tx_hash": "",
             "is_verified_on_chain": False,
         },
         "final_explanation": (
             f"[Baladiya-Trust | Thread {state.get('thread_id')}] "
-            "Paused at Human/Contract Approval Gate prior to on-chain ZK settlement."
+            "Paused at Human/Contract Approval Gate prior to on-chain commitment anchoring. "
+            "An authorized REGIONAL_AUDITOR or NATIONAL_ADMIN must record a decision."
         ),
     }
 
 
-def zk_settlement_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
-    """Node 5: Run ZKSoulboundResidencyVoterSkill + anchor onto TuniSovereignLedger.sol."""
+def _route_after_human_gate(state: BaladiyaAgentState) -> Literal["end", "anchor_settlement"]:
+    if state.get("awaiting_approval", False):
+        return "end"
+    if state.get("human_approved", False) and state.get("compliance_ok", False):
+        return "anchor_settlement"
+    return "end"
+
+
+def anchor_settlement_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
+    """Node 5: Run ResidencyCommitmentSkill + anchor salted commitment on-chain."""
     skills = list(state.get("skills_trace", []))
-    zk_skill = ZKSoulboundResidencyVoterSkill()
-    receipt = zk_skill.execute(
-        citizen_identifier=state.get("citizen_identifier", "citizen-anonymous"),
-        municipality_code=state.get("municipality_code", "sbeitla"),
-        governorate=state.get("governorate", "Kasserine"),
-        budget_year=int(state.get("year", 2026)),
-        residency_verified=True,
-        credits_used=int(state.get("credits_used", 16)),
-        allocated_amount=float(state.get("approved_amount_tnd", 0.0)),
-        budget_cap=max(1.0, float(state.get("budget_cap_tnd", 10000.0))),
-        thread_id=state.get("thread_id", "baladiya-thread-001"),
-        anchor_on_chain=True,
-    )
-    skills.append(zk_skill.skill_name)
+    commitment_skill = ResidencyCommitmentSkill()
+    try:
+        receipt = commitment_skill.execute(
+            citizen_identifier=state.get("citizen_identifier", "citizen-anonymous"),
+            municipality_code=state.get("municipality_code", "sbeitla"),
+            governorate=state.get("governorate", "Kasserine"),
+            budget_year=int(state.get("year", 2026)),
+            residency_verified=bool(state.get("residency_verified", False)),
+            credits_used=int(state.get("credits_used", 0)),
+            allocated_amount=float(state.get("approved_amount_tnd", 0.0)),
+            budget_cap=max(0.0, float(state.get("budget_cap_tnd", 0.0))),
+            thread_id=state.get("thread_id", "baladiya-thread-001"),
+            anchor_on_chain=True,
+        )
+    except (ValueError, RuntimeError) as exc:
+        LOGGER.warning(
+            "Commitment anchoring refused for thread=%s: %s",
+            state.get("thread_id"),
+            exc,
+        )
+        return {
+            "awaiting_approval": False,
+            "execution_status": "ANCHOR_FAILED",
+            "commitment_receipt": {
+                "status": "COMMITMENT_REFUSED",
+                "commitment_hash": "",
+                "tx_hash": "",
+                "is_verified_on_chain": False,
+                "is_zero_knowledge_proof": False,
+                "error": str(exc),
+            },
+            "skills_trace": skills,
+            "final_explanation": (
+                f"[Baladiya-Trust | Thread {state.get('thread_id')}] "
+                f"Settlement was approved but the commitment could not be anchored: {exc}"
+            ),
+        }
+    skills.append(commitment_skill.skill_name)
+    anchored = bool(receipt.get("is_verified_on_chain", False))
+    receipt["status"] = "ANCHORED_ON_CHAIN" if anchored else "APPROVED_NOT_ANCHORED"
     return {
         "awaiting_approval": False,
-        "zk_receipt": receipt,
+        "execution_status": "SETTLED" if anchored else "ANCHOR_FAILED",
+        "commitment_receipt": receipt,
         "skills_trace": skills,
     }
 
 
 def synthesize_report_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     """Node 6: Synthesize via Groq, persist ORM records, broadcast via Channels & n8n."""
-    latest = state.get("anomaly_report", {}).get("latest_reading", {})
-    zk = state.get("zk_receipt", {})
+    latest = (state.get("anomaly_report") or {}).get("latest_reading") or {}
+    receipt = state.get("commitment_receipt", {})
     summary = (
         f"[Baladiya-Trust | Thread {state.get('thread_id')}] "
         f"Municipality={state.get('municipality_code')} ({state.get('governorate')}). "
-        f"Severity={latest.get('severity', 'LOW')} ({latest.get('anomaly_type', 'NORMAL')}). "
+        f"Severity={latest.get('severity', 'UNKNOWN')} ({latest.get('anomaly_type', 'UNKNOWN')}). "
         f"Approved={state.get('approved_amount_tnd', 0.0):.2f} TND / Cap={state.get('budget_cap_tnd', 0.0):.2f} TND "
         f"(retries={state.get('retry_count', 0)}). "
-        f"ZK={zk.get('zk_commitment_hash', '')[:18]}... Tx={zk.get('tx_hash', '')[:18]}... "
-        f"(OnChain={zk.get('is_verified_on_chain', False)})."
+        f"Commitment={str(receipt.get('commitment_hash', ''))[:18]}... "
+        f"Tx={str(receipt.get('tx_hash', ''))[:18]}... "
+        f"(OnChain={receipt.get('is_verified_on_chain', False)}, "
+        f"proof_type=hash_commitment_not_zk_proof)."
     )
 
     llm = _get_groq_llm()
@@ -475,15 +580,15 @@ def synthesize_report_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
                     content=(
                         "You are the Baladiya-Trust municipal assistant AI for Tunisian citizens. "
                         "Directly answer the citizen's message or question in clear, helpful English/French (2-3 concise sentences) "
-                        "using the real municipal budget pool / quadratic matching figures (in TND) and telemetry status provided, "
-                        "and mention the on-chain ZK receipt status."
+                        "using the real municipal budget pool / quadratic matching figures (in TND) and telemetry status provided. "
+                        "Mention the commitment receipt status honestly: it is a salted SHA-256 hash commitment, not a zero-knowledge proof."
                     )
                 ),
                 HumanMessage(content=context_prompt),
             ])
             reasoning = str(resp.content).strip()
-        except Exception:
-            pass
+        except Exception as exc:
+            LOGGER.warning("Groq synthesis failed; using deterministic summary: %s", exc, exc_info=True)
 
     final_reasoning = reasoning or summary
     if state.get("persist_to_db", True):
@@ -504,75 +609,116 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
             os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
             django.setup()
 
+        from django.utils import timezone
+
         from tunisovereign_core.models import (
             AgentLoopExecution,
             AnomalyAndForecastEvent,
+            CitizenProposal,
             Municipality,
-            OnChainZKReceipt,
+            OnChainCommitmentReceipt,
         )
 
         muni = Municipality.objects.filter(
             code=state.get("municipality_code", "")
         ).first()
-        latest = state.get("anomaly_report", {}).get("latest_reading", {})
+        proposal = None
+        if state.get("proposal_id"):
+            proposal = CitizenProposal.objects.filter(pk=state.get("proposal_id")).first()
+
+        latest = (state.get("anomaly_report") or {}).get("latest_reading") or {}
         if latest.get("is_anomaly"):
             AnomalyAndForecastEvent.objects.create(
                 milestone_id=state.get("milestone_id"),
                 municipality=muni,
                 anomaly_type=latest.get("anomaly_type", "ANOMALY"),
                 severity=latest.get("severity", "MEDIUM"),
-                isolation_forest_score=float(latest.get("isolation_forest_score", 0.0)),
+                isolation_forest_score=latest.get("isolation_forest_score"),
                 disbursement_lag_pct=float(latest.get("disbursement_lag_pct", 0.0)),
                 geo_distance_km=float(latest.get("geo_distance_km", 0.0)),
                 forecasted_lag_24h=float(
-                    state.get("anomaly_report", {}).get("forecast_lag_next_horizon_pct", 0.0)
+                    (state.get("anomaly_report") or {}).get("forecast_lag_next_horizon_pct") or 0.0
                 ),
             )
 
-        execution = AgentLoopExecution.objects.create(
-            thread_id=state.get("thread_id", "baladiya-thread"),
-            municipality=muni,
-            proposal_id=state.get("proposal_id"),
-            trigger_source=state.get("trigger_source", "Darja_Voice_Or_Text"),
-            darja_transcript=state.get("darja_input", ""),
-            parsed_intent_json=state.get("parsed_intent", {}),
-            mcp_tools_invoked=state.get("mcp_tools_invoked", []),
-            skills_executed=state.get("skills_trace", []),
-            policy_violations=state.get("policy_violations", []),
-            retry_count=int(state.get("retry_count", 0)),
-            human_approved=bool(state.get("human_approved", True)),
-            final_recommendation=final_reasoning,
-            confidence_score=0.92,
-        )
+        thread_id = state.get("thread_id", "baladiya-thread")
+        status = state.get("execution_status")
+        if not status or status == "PENDING":
+            if state.get("awaiting_approval"):
+                status = "AWAITING_APPROVAL"
+            elif state.get("human_approved"):
+                status = "SETTLED"
+            else:
+                status = "BLOCKED"
 
-        zk = state.get("zk_receipt", {})
-        if zk.get("zk_commitment_hash") and zk.get("tx_hash"):
-            OnChainZKReceipt.objects.create(
+        existing = (
+            AgentLoopExecution.objects.filter(thread_id=thread_id)
+            .order_by("-created_at")
+            .first()
+        )
+        decision_made = state.get("human_decision") in {"APPROVED", "REJECTED"}
+        now = timezone.now()
+        execution_fields = {
+            "municipality": muni,
+            "proposal": proposal,
+            "trigger_source": state.get("trigger_source", "Darja_Voice_Or_Text"),
+            "darja_transcript": state.get("darja_input", ""),
+            "parsed_intent_json": state.get("parsed_intent", {}),
+            "mcp_tools_invoked": state.get("mcp_tools_invoked", []),
+            "skills_executed": state.get("skills_trace", []),
+            "policy_violations": state.get("policy_violations", []),
+            "retry_count": int(state.get("retry_count", 0)),
+            "human_approved": bool(state.get("human_approved", False)),
+            "human_approver": state.get("human_approver", ""),
+            "human_decision_note": state.get("human_decision_note", ""),
+            "status": status,
+            "final_recommendation": final_reasoning,
+            "confidence_score": None,
+        }
+        if decision_made:
+            execution_fields["human_decision_at"] = (
+                existing.human_decision_at if existing and existing.human_decision_at else now
+            )
+        if existing is not None:
+            for field, value in execution_fields.items():
+                setattr(existing, field, value)
+            existing.save()
+            execution = existing
+        else:
+            execution = AgentLoopExecution.objects.create(thread_id=thread_id, **execution_fields)
+
+        receipt = state.get("commitment_receipt") or {}
+        if receipt.get("commitment_hash") and receipt.get("tx_hash"):
+            OnChainCommitmentReceipt.objects.update_or_create(
                 agent_execution=execution,
-                zk_commitment_hash=zk["zk_commitment_hash"],
-                voter_nullifier_hash=zk.get("voter_nullifier_hash", ""),
-                public_inputs_json=zk.get("public_inputs", {}),
-                tx_hash=zk["tx_hash"],
-                contract_address=zk.get("contract_address", ""),
-                block_number=int(zk.get("block_number", 0)),
-                network_name=zk.get("network", "Foundry-Anvil-Local")[:64],
-                is_verified_on_chain=bool(zk.get("is_verified_on_chain", False)),
+                defaults={
+                    "commitment_hash": receipt["commitment_hash"],
+                    "nullifier_hash": receipt.get("nullifier_hash", ""),
+                    "public_inputs_json": receipt.get("public_inputs", {}),
+                    "tx_hash": receipt["tx_hash"],
+                    "contract_address": receipt.get("contract_address", ""),
+                    "block_number": int(receipt.get("block_number", 0)),
+                    "network_name": receipt.get("network", "Foundry-Anvil-Local")[:64],
+                    "is_verified_on_chain": bool(receipt.get("is_verified_on_chain", False)),
+                },
             )
 
         event_payload = {
             "thread_id": execution.thread_id,
-            "municipality_code": state.get("municipality_code"),
+            "status": execution.status,
+            "municipality_id": muni.pk if muni else None,
+            "municipality_code": muni.code if muni else state.get("municipality_code"),
             "governorate": state.get("governorate"),
-            "severity": latest.get("severity", "LOW"),
-            "anomaly_type": latest.get("anomaly_type", "NORMAL"),
-            "tx_hash": zk.get("tx_hash", ""),
-            "zk_commitment_hash": zk.get("zk_commitment_hash", ""),
-            "is_verified_on_chain": bool(zk.get("is_verified_on_chain", False)),
+            "severity": latest.get("severity", "UNKNOWN"),
+            "anomaly_type": latest.get("anomaly_type", "UNKNOWN"),
+            "tx_hash": receipt.get("tx_hash", ""),
+            "commitment_hash": receipt.get("commitment_hash", ""),
+            "is_verified_on_chain": bool(receipt.get("is_verified_on_chain", False)),
         }
         broadcast_live_event("agent_settlement", event_payload)
         notify_n8n_boundary("agent_settlement", event_payload)
     except Exception:
-        LOGGER.exception("Failed to persist AgentLoopExecution / OnChainZKReceipt")
+        LOGGER.exception("Failed to persist AgentLoopExecution / OnChainCommitmentReceipt")
 
 
 def build_baladiya_graph(checkpointer=None):
@@ -582,8 +728,9 @@ def build_baladiya_graph(checkpointer=None):
     builder.add_node("ml_audit", ml_audit_node)
     builder.add_node("policy_gate", policy_gate_node)
     builder.add_node("replan_cap", replan_cap_node)
+    builder.add_node("blocked_policy", blocked_policy_node)
     builder.add_node("await_human", await_human_node)
-    builder.add_node("zk_settlement", zk_settlement_node)
+    builder.add_node("anchor_settlement", anchor_settlement_node)
     builder.add_node("synthesize_report", synthesize_report_node)
 
     builder.add_edge(START, "intake_darja")
@@ -595,22 +742,35 @@ def build_baladiya_graph(checkpointer=None):
         _route_after_policy_gate,
         {
             "replan_cap": "replan_cap",
+            "blocked_policy": "blocked_policy",
             "await_human": "await_human",
-            "zk_settlement": "zk_settlement",
+            "anchor_settlement": "anchor_settlement",
+        },
+    )
+    builder.add_conditional_edges(
+        "await_human",
+        _route_after_human_gate,
+        {
+            "end": END,
+            "anchor_settlement": "anchor_settlement",
         },
     )
     builder.add_edge("replan_cap", "policy_gate")
-    builder.add_edge("await_human", END)
-    builder.add_edge("zk_settlement", "synthesize_report")
+    builder.add_edge("blocked_policy", "synthesize_report")
+    builder.add_edge("anchor_settlement", "synthesize_report")
     builder.add_edge("synthesize_report", END)
 
     return builder.compile(checkpointer=checkpointer or MemorySaver())
 
 
+_MEMORY_SAVER = MemorySaver()
+
+
 @contextmanager
 def _postgres_or_memory_checkpointer():
     db_host = os.getenv("POSTGRES_HOST", "").strip()
-    if db_host:
+    db_engine = os.getenv("DB_ENGINE", "").strip()
+    if db_host and db_engine != "django.db.backends.sqlite3":
         saver_cm = None
         saver = None
         try:
@@ -618,14 +778,15 @@ def _postgres_or_memory_checkpointer():
 
             conn_str = (
                 f"postgresql://{os.getenv('POSTGRES_USER', 'postgres')}:"
-                f"{os.getenv('POSTGRES_PASSWORD', 'postgres')}@"
+                f"{os.getenv('POSTGRES_PASSWORD', '')}@"
                 f"{db_host}:{os.getenv('POSTGRES_PORT', '5432')}/"
                 f"{os.getenv('POSTGRES_DB', 'tunisovereign_db')}"
             )
             saver_cm = PostgresSaver.from_conn_string(conn_str)
             saver = saver_cm.__enter__()
             saver.setup()
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("PostgresSaver unavailable; falling back to in-memory checkpointer: %s", exc)
             if saver_cm is not None:
                 saver_cm.__exit__(None, None, None)
             saver_cm = None
@@ -637,11 +798,17 @@ def _postgres_or_memory_checkpointer():
             finally:
                 saver_cm.__exit__(None, None, None)
             return
-    yield MemorySaver()
+    yield _MEMORY_SAVER
 
 
 def run_sovereign_agent_loop(initial_state: BaladiyaAgentState) -> BaladiyaAgentState:
-    """Execute the cyclic LangGraph StateGraph with Postgres checkpointing."""
+    """Execute the cyclic LangGraph StateGraph with Postgres checkpointing.
+
+    Server-side invariants:
+      * ``require_human_approval`` is always True.
+      * ``human_approved`` is always False at trigger time; only the dedicated
+        auditor/admin decision endpoint can resume an awaiting thread.
+    """
     thread_id = initial_state.get("thread_id", "baladiya-default-thread")
     seed_state: BaladiyaAgentState = {
         "retry_count": 0,
@@ -649,14 +816,99 @@ def run_sovereign_agent_loop(initial_state: BaladiyaAgentState) -> BaladiyaAgent
         "skills_trace": [],
         "mcp_tools_invoked": [],
         "persist_to_db": True,
+        "residency_verified": False,
+        "credits_used": 0,
+        "tranche_frozen_by_agent": False,
+        "human_approver": "",
+        "human_decision": "",
+        "human_decision_note": "",
+        "awaiting_approval": False,
+        "execution_status": "PENDING",
+        "commitment_receipt": {},
         **initial_state,
     }
+    # Never trust caller-supplied approval gates.
+    seed_state["require_human_approval"] = True
+    seed_state["human_approved"] = False
+    seed_state["human_approver"] = ""
+    seed_state["human_decision"] = ""
+    seed_state["human_decision_note"] = ""
+    seed_state["awaiting_approval"] = False
+
     with _postgres_or_memory_checkpointer() as checkpointer:
         graph = build_baladiya_graph(checkpointer=checkpointer)
-        return graph.invoke(
+        result = graph.invoke(
             seed_state,
             config={"configurable": {"thread_id": thread_id}},
         )
+
+    if result.get("awaiting_approval") and result.get("persist_to_db", True):
+        _persist_execution_and_notify(result, result.get("final_explanation", ""))
+
+    return result
+
+
+def resume_sovereign_agent_loop(
+    thread_id: str,
+    approver_username: str,
+    approved: bool,
+    note: str = "",
+) -> BaladiyaAgentState:
+    """Resume a thread paused at the human approval gate.
+
+    Only call this after authenticating and authorizing the approver in the
+    API layer (REGIONAL_AUDITOR scoped to the municipality, or NATIONAL_ADMIN).
+    """
+    with _postgres_or_memory_checkpointer() as checkpointer:
+        graph = build_baladiya_graph(checkpointer=checkpointer)
+        config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
+        snapshot = graph.get_state(config)
+        values = getattr(snapshot, "values", None) or {}
+        if not values:
+            raise ValueError("Unknown thread_id.")
+        if values.get("execution_status") != "AWAITING_APPROVAL" or not values.get("awaiting_approval"):
+            raise ValueError("Thread is not awaiting human approval.")
+
+        decision_update = {
+            "human_approved": bool(approved),
+            "human_approver": approver_username,
+            "human_decision": "APPROVED" if approved else "REJECTED",
+            "human_decision_note": note,
+            "awaiting_approval": False,
+        }
+        if approved:
+            graph.update_state(config, decision_update, as_node="await_human")
+            result = graph.invoke(None, config)
+            return result
+
+        rejected_receipt = {
+            "status": "REJECTED_BY_HUMAN",
+            "commitment_hash": "",
+            "tx_hash": "",
+            "is_verified_on_chain": False,
+        }
+        result = {
+            **values,
+            **decision_update,
+            "execution_status": "REJECTED",
+            "commitment_receipt": rejected_receipt,
+            "final_explanation": (
+                f"[Baladiya-Trust | Thread {thread_id}] Rejected by {approver_username} at the human approval gate."
+            ),
+        }
+        graph.update_state(
+            config,
+            {
+                **decision_update,
+                "execution_status": "REJECTED",
+                "commitment_receipt": rejected_receipt,
+                "final_explanation": result["final_explanation"],
+            },
+            as_node="await_human",
+        )
+        if values.get("persist_to_db", True):
+            _persist_execution_and_notify(result, result["final_explanation"])
+        return result
 
 
 if __name__ == "__main__":
@@ -664,6 +916,7 @@ if __name__ == "__main__":
         "thread_id": "baladiya-sbeitla-2026-002",
         "municipality_code": "sbeitla",
         "governorate": "Kasserine",
+        "residency_verified": True,
         "darja_input": "Nhebou nzidou dhaw fil houma fi Sbeitla, el tri9 dhlama barcha!",
         "telemetry_readings": [
             {

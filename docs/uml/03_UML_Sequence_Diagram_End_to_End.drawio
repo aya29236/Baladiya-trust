@@ -126,19 +126,19 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="28" value="14. Skill 3: ZKSoulboundResidencyVoterSkill.execute()" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
+        <mxCell id="28" value="14. Skill 3: ResidencyCommitmentSkill.execute()" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="1062.5" y="865" as="sourcePoint" />
             <mxPoint x="1552.5" y="865" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="29" value="15. salted zk_commitment_hash + voter_nullifier_hash" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;endSize=8;curved=0;rounded=0;fontSize=11;strokeColor=#444444;" edge="1" parent="1">
+        <mxCell id="29" value="15. salted commitment_hash + nullifier_hash" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;endSize=8;curved=0;rounded=0;fontSize=11;strokeColor=#444444;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="1552.5" y="905" as="sourcePoint" />
             <mxPoint x="1062.5" y="905" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="30" value="16. anchorZKSettlement(commitment, gov, thread_id, units, max_quota)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
+        <mxCell id="30" value="16. anchorSettlement(commitment, gov, thread_id, units, max_quota)" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="1062.5" y="950" as="sourcePoint" />
             <mxPoint x="1802.5" y="950" as="targetPoint" />
@@ -150,19 +150,19 @@
             <mxPoint x="1062.5" y="990" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="32" value="18a. Persist AgentLoopExecution &amp; OnChainZKReceipt + Redis WS broadcast" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
+        <mxCell id="32" value="18a. Persist AgentLoopExecution &amp; OnChainCommitmentReceipt + Redis WS broadcast" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="1062.5" y="1065" as="sourcePoint" />
             <mxPoint x="2052.5" y="1065" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="33" value="18b. POST http://n8n-boundary:5678/webhook/tunisovereign-zk-event" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
+        <mxCell id="33" value="18b. POST http://n8n-boundary:5678/webhook/tunisovereign-commitment-event" style="html=1;verticalAlign=bottom;endArrow=block;endFill=1;curved=0;rounded=0;fontSize=11;strokeColor=#1f4e79;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="1062.5" y="1125" as="sourcePoint" />
             <mxPoint x="2052.5" y="1125" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="34" value="19. Verified summary + zk_receipt" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;endSize=8;curved=0;rounded=0;fontSize=11;strokeColor=#444444;" edge="1" parent="1">
+        <mxCell id="34" value="19. Verified summary + commitment_receipt" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;endSize=8;curved=0;rounded=0;fontSize=11;strokeColor=#444444;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="1062.5" y="1200" as="sourcePoint" />
             <mxPoint x="392.5" y="1200" as="targetPoint" />

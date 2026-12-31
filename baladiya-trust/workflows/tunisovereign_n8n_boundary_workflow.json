@@ -1,6 +1,6 @@
 {
   "id": "baladiya-trust-boundary-001",
-  "name": "Baladiya-Trust Natural Boundary Workflow (Open-Data Sync & ZK Tranche/Anomaly Alerts)",
+  "name": "Baladiya-Trust Natural Boundary Workflow (Open-Data Sync & Commitment/Anomaly Alerts)",
   "nodes": [
     {
       "id": "1",
@@ -41,7 +41,16 @@
         "method": "POST",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ source: 'open-meteo', governorate: 'Kasserine', municipality_code: 'sbeitla', payload: $json }) }}"
+        "jsonBody": "={{ JSON.stringify({ source: 'open-meteo', governorate: 'Kasserine', municipality_code: 'sbeitla', payload: $json }) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-N8N-Secret",
+              "value": "={{ $env.N8N_SHARED_SECRET }}"
+            }
+          ]
+        }
       }
     },
     {
@@ -67,18 +76,27 @@
         "method": "POST",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.body || $json) }}"
+        "jsonBody": "={{ JSON.stringify($json.body || $json) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.BALADIYA_DARJA_FORWARD_TOKEN }}"
+            }
+          ]
+        }
       }
     },
     {
       "id": "6",
-      "name": "Django_Outbound_ZK_Settlement_Webhook",
+      "name": "Django_Outbound_Commitment_Settlement_Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "webhookId": "tunisovereign-zk-event-webhook-id",
+      "webhookId": "tunisovereign-commitment-event-webhook-id",
       "position": [200, 560],
       "parameters": {
-        "path": "tunisovereign-zk-event",
+        "path": "tunisovereign-commitment-event",
         "httpMethod": "POST"
       }
     },
@@ -128,7 +146,7 @@
     },
     {
       "id": "9",
-      "name": "Format_Citizen_ZK_Confirmation",
+      "name": "Format_Citizen_Commitment_Confirmation",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [700, 640],
@@ -137,12 +155,12 @@
           "assignments": [
             {
               "name": "channel",
-              "value": "CITIZEN_ZK_RECEIPT",
+              "value": "CITIZEN_COMMITMENT_RECEIPT",
               "type": "string"
             },
             {
               "name": "confirmation_message",
-              "value": "={{ 'Baladiya-Trust ZK Receipt anchored: ' + ($json.body?.tx_hash || $json.tx_hash || 'N/A') }}",
+              "value": "={{ 'Baladiya-Trust salted-hash commitment anchored (not a ZK proof): ' + ($json.body?.tx_hash || $json.tx_hash || 'N/A') }}",
               "type": "string"
             }
           ]
@@ -184,7 +202,7 @@
         ]
       ]
     },
-    "Django_Outbound_ZK_Settlement_Webhook": {
+    "Django_Outbound_Commitment_Settlement_Webhook": {
       "main": [
         [
           {
@@ -206,7 +224,7 @@
         ],
         [
           {
-            "node": "Format_Citizen_ZK_Confirmation",
+            "node": "Format_Citizen_Commitment_Confirmation",
             "type": "main",
             "index": 0
           }

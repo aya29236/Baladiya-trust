@@ -301,7 +301,8 @@
           body: JSON.stringify({ darja_text: document.getElementById("darja-text").value.trim() }),
         });
         const intent = res.parsed_intent || {};
-        const tx = (res.zk_receipt && res.zk_receipt.tx_hash) ? res.zk_receipt.tx_hash.slice(0, 18) + "..." : "N/A";
+        const receipt = res.commitment_receipt || {};
+        const tx = receipt.tx_hash ? receipt.tx_hash.slice(0, 18) + "..." : "Not anchored";
         const answer = res.llm_reasoning || res.final_explanation;
         out.replaceChildren();
         const ansEl = document.createElement("div");
@@ -309,7 +310,7 @@
         const metaEl = document.createElement("div");
         metaEl.className = "muted";
         metaEl.style.marginTop = "6px";
-        metaEl.textContent = `Topic: ${intent.normalized_title || "-"} · Urgency: ${intent.urgency || "-"} · Thread: ${res.thread_id} · ZK Tx: ${tx}`;
+        metaEl.textContent = `Topic: ${intent.normalized_title || "-"} · Urgency: ${intent.urgency || "-"} · Thread: ${res.thread_id} · Status: ${res.execution_status || "-"} · Commitment Tx (salted hash, not ZK): ${tx}`;
         out.appendChild(ansEl);
         out.appendChild(metaEl);
         showStatus(`Darja request processed (${res.thread_id}).`);

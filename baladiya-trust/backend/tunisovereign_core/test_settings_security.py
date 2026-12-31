@@ -1,0 +1,85 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from django.test import SimpleTestCase
+
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def _run_settings_probe(env_overrides: dict, drop: tuple = ()):
+    env = os.environ.copy()
+    for key in drop:
+        env.pop(key, None)
+    env.update(env_overrides)
+    code = (
+        "import json, sys\n"
+        "import dotenv\n"
+        "dotenv.load_dotenv = lambda *a, **k: False\n"
+        f"sys.path.insert(0, {str(BACKEND_DIR)!r})\n"
+        "import config.settings as s\n"
+        "print(json.dumps({'DEBUG': s.DEBUG, 'CORS_ALLOW_ALL_ORIGINS': s.CORS_ALLOW_ALL_ORIGINS, "
+        "'CORS_ALLOWED_ORIGINS': s.CORS_ALLOWED_ORIGINS}))\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+class SettingsSecurityDefaultsTests(SimpleTestCase):
+    def test_missing_django_secret_key_fails_to_start(self):
+        result = _run_settings_probe(
+            {"DJANGO_DEBUG": "False", "DB_ENGINE": "django.db.backends.sqlite3"},
+            drop=("DJANGO_SECRET_KEY",),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DJANGO_SECRET_KEY", result.stderr)
+
+    def test_placeholder_secret_key_is_rejected(self):
+        result = _run_settings_probe(
+            {
+                "DJANGO_SECRET_KEY": "change-me-in-production",
+                "DB_ENGINE": "django.db.backends.sqlite3",
+            },
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("placeholder", result.stderr)
+
+    def test_debug_defaults_false_and_cors_is_not_wildcard(self):
+        result = _run_settings_probe(
+            {
+                "DJANGO_SECRET_KEY": "test-only-settings-secret-0123456789abcdef",
+                "DB_ENGINE": "django.db.backends.sqlite3",
+                "DJANGO_CORS_ALLOWED_ORIGINS": "http://localhost:8000",
+            },
+            drop=("DJANGO_DEBUG",),
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        data = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertIs(data["DEBUG"], False)
+        self.assertIs(data["CORS_ALLOW_ALL_ORIGINS"], False)
+        self.assertEqual(data["CORS_ALLOWED_ORIGINS"], ["http://localhost:8000"])
+
+    def test_missing_or_default_postgres_password_is_rejected(self):
+        base = {
+            "DJANGO_SECRET_KEY": "test-only-settings-secret-0123456789abcdef",
+        }
+        missing = _run_settings_probe(
+            base, drop=("DB_ENGINE", "POSTGRES_PASSWORD"),
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("POSTGRES_PASSWORD", missing.stderr)
+
+        default = _run_settings_probe(
+            {**base, "POSTGRES_PASSWORD": "postgres"},
+            drop=("DB_ENGINE",),
+        )
+        self.assertNotEqual(default.returncode, 0)
+        self.assertIn("POSTGRES_PASSWORD", default.stderr)

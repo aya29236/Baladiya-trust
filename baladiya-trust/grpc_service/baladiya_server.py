@@ -151,7 +151,7 @@ def _evaluate_and_trigger(milestone_ids: set[int], user) -> tuple[bool, str]:
                 municipality_id=user.municipality_id,
                 anomaly_type=latest["anomaly_type"] if latest["is_anomaly"] else "STREAM_ANOMALY_CLUSTER",
                 severity=latest["severity"] if latest["is_anomaly"] else "CRITICAL",
-                isolation_forest_score=float(latest["isolation_forest_score"]),
+                isolation_forest_score=latest.get("isolation_forest_score"),
                 disbursement_lag_pct=float(latest["disbursement_lag_pct"]),
                 geo_distance_km=float(latest["geo_distance_km"]),
                 forecasted_lag_24h=float(analysis["forecast_lag_next_horizon_pct"]),
@@ -173,6 +173,7 @@ def _evaluate_and_trigger(milestone_ids: set[int], user) -> tuple[bool, str]:
                 "governorate": muni.governorate,
                 "proposal_id": milestone.project.proposal_id,
                 "milestone_id": milestone_id,
+                "residency_verified": True,
                 "darja_input": (
                     f"Alerte gRPC automatique jalon {milestone_id} ({muni.name}): "
                     f"anomalies détectées ({analysis['total_anomalies_detected']}/{analysis['total_readings']}), "
@@ -182,11 +183,12 @@ def _evaluate_and_trigger(milestone_ids: set[int], user) -> tuple[bool, str]:
             })
             notify_n8n_boundary("grpc_critical_anomaly", {
                 "milestone_id": milestone_id,
+                "municipality_id": muni.pk,
                 "municipality_code": muni.code,
                 "severity": "CRITICAL",
                 "anomaly_type": latest["anomaly_type"],
                 "thread_id": agent_thread_id,
-                "tx_hash": agent_result.get("zk_receipt", {}).get("tx_hash", ""),
+                "tx_hash": agent_result.get("commitment_receipt", {}).get("tx_hash", ""),
             })
     return anomaly_triggered, agent_thread_id
 
@@ -254,21 +256,32 @@ class BaladiyaTelemetryService(rpc.BaladiyaTelemetryServicer):
             if milestone is None:
                 context.abort(grpc.StatusCode.NOT_FOUND, "Jalon introuvable.")
             muni = milestone.project.proposal.municipality
+            if (
+                user.role != StakeholderUser.Role.NATIONAL_ADMIN
+                and user.municipality_id != muni.pk
+            ):
+                context.abort(grpc.StatusCode.PERMISSION_DENIED, "Jalon hors municipalite.")
             thread_id = f"grpc-urgent-m{milestone.pk}-{uuid4().hex[:6]}"
             res = run_sovereign_agent_loop({
                 "thread_id": thread_id,
                 "trigger_source": "gRPC_UrgentAudit",
                 "citizen_identifier": user.username,
-                "municipality_code": request.municipality_code or muni.code,
+                "municipality_code": muni.code,
                 "governorate": muni.governorate,
                 "proposal_id": milestone.project.proposal_id,
                 "milestone_id": milestone.pk,
+                "residency_verified": True,
                 "darja_input": request.reason or f"Urgent audit requested for milestone {milestone.pk}",
             })
-            zk = res.get("zk_receipt", {})
+            receipt = res.get("commitment_receipt", {})
+            awaiting = bool(res.get("awaiting_approval"))
             return pb.AuditResponse(
-                status="VERIFIED_AND_ANCHORED" if zk.get("is_verified_on_chain") else "AUDITED",
-                tx_hash=zk.get("tx_hash", ""),
+                status=(
+                    "AWAITING_HUMAN_APPROVAL"
+                    if awaiting
+                    else ("VERIFIED_AND_ANCHORED" if receipt.get("is_verified_on_chain") else "AUDITED")
+                ),
+                tx_hash=receipt.get("tx_hash", ""),
                 thread_id=thread_id,
             )
         finally:

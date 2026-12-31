@@ -10,7 +10,7 @@ from .models import (
     AnomalyAndForecastEvent,
     ExternalContextEvent,
     Municipality,
-    OnChainZKReceipt,
+    OnChainCommitmentReceipt,
     StakeholderUser,
     CitizenProposal,
 )
@@ -155,17 +155,20 @@ class AnomalyAndForecastEventAdmin(admin.ModelAdmin):
 
 @admin.register(AgentLoopExecution)
 class AgentLoopExecutionAdmin(admin.ModelAdmin):
-    list_display = ("thread_id", "trigger_source", "municipality", "retry_count", "human_approved", "created_at")
-    list_filter = ("trigger_source", "human_approved")
-    search_fields = ("thread_id", "darja_transcript")
-    readonly_fields = ("created_at",)
+    list_display = (
+        "thread_id", "trigger_source", "municipality", "status",
+        "human_approved", "human_approver", "retry_count", "created_at",
+    )
+    list_filter = ("trigger_source", "status", "human_approved")
+    search_fields = ("thread_id", "darja_transcript", "human_approver")
+    readonly_fields = ("created_at", "human_decision_at")
 
 
-@admin.register(OnChainZKReceipt)
-class OnChainZKReceiptAdmin(admin.ModelAdmin):
+@admin.register(OnChainCommitmentReceipt)
+class OnChainCommitmentReceiptAdmin(admin.ModelAdmin):
     list_display = ("tx_hash", "network_name", "block_number", "is_verified_on_chain", "created_at")
     list_filter = ("is_verified_on_chain", "network_name")
-    search_fields = ("tx_hash", "zk_commitment_hash")
+    search_fields = ("tx_hash", "commitment_hash", "nullifier_hash")
     readonly_fields = ("created_at",)
 
 

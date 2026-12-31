@@ -1,8 +1,8 @@
-"""
+﻿"""
 Django 6 REST API Layer (Django REST Framework + SimpleJWT)
 Exposes:
 - POST /api/auth/register/ and POST /api/auth/login/ (Custom JWT claims: role, governorate, wallet_address)
-- GET/POST /api/v1/cooperatives/, /api/v1/telemetry/, /api/v1/anomalies/, /api/v1/zk-receipts/
+- GET/POST /api/v1/cooperatives/, /api/v1/telemetry/, /api/v1/anomalies/, /api/v1/commitment-receipts/
 - POST /api/v1/darja-intent/ (Ingests Tunisian Darja voice transcript or text and triggers LangGraph loop)
 """
 from rest_framework import filters, permissions, serializers, viewsets
@@ -50,7 +50,7 @@ class CitizenProposalSerializer(serializers.ModelSerializer):
 
 
 class CanUseProposals(permissions.BasePermission):
-    message = "Votre rôle ne permet pas cette opération."
+    message = "Votre rÃ´le ne permet pas cette opÃ©ration."
 
     def has_permission(self, request, view):
         user = request.user
@@ -115,7 +115,7 @@ class CitizenProposalViewSet(viewsets.ModelViewSet):
         if user.municipality_id is None:
             raise ValidationError({
                 "municipality":
-                    "Votre compte doit être rattaché à une municipalité."
+                    "Votre compte doit Ãªtre rattachÃ© Ã  une municipalitÃ©."
             })
 
         serializer.save(

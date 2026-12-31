@@ -21,7 +21,7 @@ django.setup()
 
 from django.core.management import call_command  # noqa: E402
 from agent.langgraph_agent import run_sovereign_agent_loop, transcribe_darja_audio  # noqa: E402
-from contracts.web3_zk_client import verify_settlement_on_chain  # noqa: E402
+from contracts.web3_ledger_client import verify_settlement_on_chain  # noqa: E402
 from simulator.baladiya_simulator import generate_readings  # noqa: E402
 from tunisovereign_core.funding import preview_budget  # noqa: E402
 from tunisovereign_core.ml_anomaly import BaladiyaAnomalyEngine  # noqa: E402
@@ -33,7 +33,7 @@ from tunisovereign_core.models import (  # noqa: E402
     Milestone,
     MunicipalTelemetryReading,
     Municipality,
-    OnChainZKReceipt,
+    OnChainCommitmentReceipt,
 )
 
 st.set_page_config(
@@ -44,7 +44,7 @@ st.set_page_config(
 st.title("Baladiya-Trust: Participatory Municipal Budgeting & Geo-Verified Public Works")
 st.caption(
     "Track 4 — Django 6 (REST + Strawberry GraphQL + gRPC + Channels) | "
-    "Groq LangGraph + FastMCP | IsolationForest | Foundry Anvil ZK"
+    "Groq LangGraph + FastMCP | IsolationForest | Foundry Anvil Salted-Hash Commitments"
 )
 
 GOVERNORATE_COORDS = {
@@ -83,13 +83,13 @@ k1.metric("Municipalities", Municipality.objects.count())
 k2.metric("Citizen Proposals", CitizenProposal.objects.count())
 k3.metric("gRPC Telemetry Rows", MunicipalTelemetryReading.objects.count())
 k4.metric("ML Anomalies Logged", AnomalyAndForecastEvent.objects.count())
-k5.metric("On-Chain ZK Receipts", OnChainZKReceipt.objects.count())
+k5.metric("On-Chain Commitment Receipts", OnChainCommitmentReceipt.objects.count())
 
-tab_map, tab_ml, tab_agent, tab_zk = st.tabs([
+tab_map, tab_ml, tab_agent, tab_commitments = st.tabs([
     "1. Tunisian Governorate Geo-Map & QF",
     "2. Telemetry & IsolationForest Metrics",
     "3. Darja Voice/Text LangGraph Console",
-    "4. Blockchain & ZK Receipt Verifier",
+    "4. Blockchain & Commitment Verifier",
 ])
 
 with tab_map:
@@ -175,7 +175,7 @@ with tab_ml:
         df_tel["observed_progress"] = df_tel["observed_progress"].astype(float)
         df_tel["simulated_disbursed_percent"] = df_tel["simulated_disbursed_percent"].astype(float)
         df_tel["lag_pct"] = df_tel["simulated_disbursed_percent"] - df_tel["observed_progress"]
-        metrics = analysis.get("metrics") or engine.fit_and_evaluate_synthetic_benchmark()
+        metrics = analysis.get("metrics") or {}
     else:
         st.caption("No gRPC rows in PostgreSQL yet — showing live Baladiya synthetic simulator stream (300 readings).")
         sim_rows = generate_readings(count=300, milestone_id=1, seed=42)
@@ -184,10 +184,15 @@ with tab_ml:
         df_tel["lag_pct"] = df_tel["simulated_disbursed_percent"] - df_tel["observed_progress"]
         metrics = analysis["metrics"]
 
+    st.caption(
+        f"Model status: {analysis.get('model_status', 'unknown')} | "
+        f"IsolationForest applied: {analysis.get('ml_model_applied', False)} "
+        "(no per-request refitting; untrained engines use deterministic lag/GPS/rolling-z rules)."
+    )
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Precision", f"{metrics.get('precision', 0.0):.4f}")
-    m2.metric("Recall", f"{metrics.get('recall', 0.0):.4f}")
-    m3.metric("F1-Score", f"{metrics.get('f1_score', 0.0):.4f}")
+    m1.metric("Precision", f"{metrics['precision']:.4f}" if "precision" in metrics else "n/a")
+    m2.metric("Recall", f"{metrics['recall']:.4f}" if "recall" in metrics else "n/a")
+    m3.metric("F1-Score", f"{metrics['f1_score']:.4f}" if "f1_score" in metrics else "n/a")
     m4.metric("24h Lag Forecast", f"{analysis['forecast_lag_next_horizon_pct']:.2f}%")
 
     fig_ts = go.Figure()
@@ -228,7 +233,7 @@ with tab_agent:
         obs_prog = s1.slider("Observed Field Progress (%)", 0.0, 100.0, 28.0)
         disb_pct = s2.slider("Disbursed Tranche (%)", 0.0, 100.0, 62.0)
         gps_outlier = s3.checkbox("Simulate GPS Location Outlier (Tunis instead of Kasserine)", value=False)
-        submitted = st.form_submit_button("Run Cyclic LangGraph + Groq + FastMCP + ZK Settlement")
+        submitted = st.form_submit_button("Run Cyclic LangGraph + Groq + FastMCP + Commitment")
 
     if submitted:
         final_text = darja_text
@@ -252,6 +257,7 @@ with tab_agent:
             "municipality_code": muni_input,
             "governorate": gov_name,
             "milestone_id": first_milestone.pk if first_milestone else None,
+            "residency_verified": True,
             "darja_input": final_text,
             "telemetry_readings": [{
                 "observed_progress": obs_prog,
@@ -269,7 +275,7 @@ with tab_agent:
         j1, j2, j3 = st.columns(3)
         j1.json(res.get("parsed_intent", {}))
         j2.json(res.get("anomaly_report", {}).get("latest_reading", {}))
-        j3.json(res.get("zk_receipt", {}))
+        j3.json(res.get("commitment_receipt", {}))
 
     st.markdown("#### Recent Persisted LangGraph Executions")
     exec_rows = list(
@@ -281,16 +287,16 @@ with tab_agent:
     if exec_rows:
         st.dataframe(pd.DataFrame(exec_rows), use_container_width=True)
 
-with tab_zk:
-    st.subheader("TuniSovereignLedger.sol — On-Chain ZK Commitment & Soulbound Verifier")
-    receipts = list(OnChainZKReceipt.objects.select_related("agent_execution")[:20])
+with tab_commitments:
+    st.subheader("TuniSovereignLedger.sol — Salted SHA-256 Commitment Registry (not a ZK verifier)")
+    receipts = list(OnChainCommitmentReceipt.objects.select_related("agent_execution")[:20])
     if receipts:
         df_rec = pd.DataFrame([
             {
                 "id": r.pk,
                 "thread_id": r.agent_execution.thread_id,
-                "zk_commitment_hash": r.zk_commitment_hash,
-                "voter_nullifier_hash": r.voter_nullifier_hash,
+                "commitment_hash": r.commitment_hash,
+                "nullifier_hash": r.nullifier_hash,
                 "tx_hash": r.tx_hash,
                 "block_number": r.block_number,
                 "contract_address": r.contract_address,
@@ -305,9 +311,9 @@ with tab_zk:
         if st.button("Verify Commitment Live on EVM Contract"):
             target = next(r for r in receipts if r.pk == selected_id)
             proof_check = verify_settlement_on_chain(
-                target.zk_commitment_hash,
+                target.commitment_hash,
                 contract_address=target.contract_address or None,
             )
             st.json(proof_check)
     else:
-        st.info("Run the Darja Agent Console or gRPC Urgent Audit to anchor a ZK receipt on Foundry Anvil.")
+        st.info("Run the Darja Agent Console or gRPC Urgent Audit to anchor a commitment receipt on Foundry Anvil.")

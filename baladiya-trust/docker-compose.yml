@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tunisovereign_db}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (use a strong unique value)}
     ports:
       - "5432:5432"
     healthcheck:
@@ -84,6 +84,8 @@ services:
 
   n8n-boundary:
     image: docker.n8n.io/n8nio/n8n:latest
+    env_file:
+      - .env
     entrypoint:
       - /bin/sh
       - -c
@@ -91,6 +93,7 @@ services:
     environment:
       - N8N_PORT=5678
       - GENERIC_TIMEZONE=Africa/Tunis
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
     ports:
       - "5678:5678"
     volumes:

@@ -1,6 +1,8 @@
 """Additional REST endpoints required by TuniSovereign-AI / Baladiya-Trust specification."""
 
+import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -16,20 +18,28 @@ from .ml_anomaly import BaladiyaAnomalyEngine
 from .models import (
     AgentLoopExecution,
     AnomalyAndForecastEvent,
+    CitizenProposal,
     ExternalContextEvent,
+    Milestone,
     MunicipalTelemetryReading,
     Municipality,
-    OnChainZKReceipt,
+    OnChainCommitmentReceipt,
     StakeholderUser,
 )
 from .realtime import broadcast_live_event
+
+LOGGER = logging.getLogger("baladiya.api")
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent.langgraph_agent import run_sovereign_agent_loop, transcribe_darja_audio  # noqa: E402
-from contracts.web3_zk_client import verify_settlement_on_chain  # noqa: E402
+from agent.langgraph_agent import (  # noqa: E402
+    resume_sovereign_agent_loop,
+    run_sovereign_agent_loop,
+    transcribe_darja_audio,
+)
+from contracts.web3_ledger_client import verify_settlement_on_chain  # noqa: E402
 
 
 class DarjaIntentSerializer(serializers.Serializer):
@@ -38,9 +48,34 @@ class DarjaIntentSerializer(serializers.Serializer):
     governorate = serializers.CharField(required=False, default="Kasserine", max_length=64)
     proposal_id = serializers.IntegerField(required=False, allow_null=True)
     milestone_id = serializers.IntegerField(required=False, allow_null=True)
-    require_human_approval = serializers.BooleanField(required=False, default=False)
-    human_approved = serializers.BooleanField(required=False, default=True)
-    thread_id = serializers.CharField(required=False, allow_blank=True, max_length=64)
+
+
+class HumanDecisionSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=["APPROVE", "REJECT"])
+    note = serializers.CharField(required=False, allow_blank=True, max_length=2000, default="")
+
+
+class ExternalContextSerializer(serializers.Serializer):
+    source = serializers.CharField(max_length=64, default="n8n-open-meteo")
+    governorate = serializers.CharField(max_length=64, default="Kasserine")
+    municipality_code = serializers.CharField(max_length=32, default="sbeitla", allow_blank=True)
+    payload = serializers.JSONField(default=dict)
+
+    def validate_payload(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("payload doit être un objet JSON.")
+        if len(json.dumps(value, default=str)) > 20000:
+            raise serializers.ValidationError("payload trop volumineux (max 20 Ko).")
+        return value
+
+
+class IsAuthenticatedOrN8NWebhook(permissions.BasePermission):
+    """GET requires an authenticated user; POST is validated by webhook secret in the view."""
+
+    def has_permission(self, request, view):
+        if request.method == "POST":
+            return True
+        return bool(request.user and request.user.is_authenticated)
 
 
 def _scope_by_municipality(queryset, user, muni_lookup: str):
@@ -49,6 +84,14 @@ def _scope_by_municipality(queryset, user, muni_lookup: str):
     if user.municipality_id is None:
         return queryset.none()
     return queryset.filter(**{muni_lookup: user.municipality_id})
+
+
+def _scope_external_events(queryset, user):
+    if user.role == StakeholderUser.Role.NATIONAL_ADMIN:
+        return queryset
+    if user.municipality_id is None or not getattr(user, "municipality", None):
+        return queryset.none()
+    return queryset.filter(municipality_code=user.municipality.code)
 
 
 @api_view(["POST"])
@@ -66,7 +109,8 @@ def darja_intent_endpoint(request):
             transcript = transcribe_darja_audio(audio_file.read(), filename=audio_file.name)
             darja_text = f"{darja_text} {transcript}".strip()
         except Exception as exc:
-            return Response({"detail": f"Erreur transcription audio Groq Whisper: {exc}"}, status=400)
+            LOGGER.warning("Audio transcription failed: %s", exc, exc_info=True)
+            return Response({"detail": "Erreur transcription audio Groq Whisper."}, status=400)
 
     if not darja_text:
         return Response({"detail": "Fournissez 'darja_text' ou un fichier 'audio'."}, status=400)
@@ -77,18 +121,51 @@ def darja_intent_endpoint(request):
     else:
         muni = Municipality.objects.filter(code=data["municipality_code"]).first()
 
-    thread_id = (data.get("thread_id") or "").strip() or f"darja-{uuid4().hex[:10]}"
+    proposal_id = data.get("proposal_id")
+    milestone_id = data.get("milestone_id")
+    if proposal_id is not None:
+        proposal = CitizenProposal.objects.filter(pk=proposal_id).first()
+        if proposal is None:
+            return Response({"detail": "Proposition introuvable."}, status=400)
+        if request.user.role != StakeholderUser.Role.NATIONAL_ADMIN:
+            if muni is None or proposal.municipality_id != muni.id:
+                return Response(
+                    {"detail": "Cette proposition n'appartient pas à votre municipalité."},
+                    status=403,
+                )
+    if milestone_id is not None:
+        milestone = (
+            Milestone.objects.select_related("project__proposal")
+            .filter(pk=milestone_id)
+            .first()
+        )
+        if milestone is None:
+            return Response({"detail": "Jalon introuvable."}, status=400)
+        if request.user.role != StakeholderUser.Role.NATIONAL_ADMIN:
+            if muni is None or milestone.project.proposal.municipality_id != muni.id:
+                return Response(
+                    {"detail": "Ce jalon n'appartient pas à votre municipalité."},
+                    status=403,
+                )
+
+    # Thread ids are always server-generated so a caller cannot target/replace
+    # another user's checkpointed conversation.
+    thread_id = f"darja-{uuid4().hex[:12]}"
+    residency_verified = bool(
+        request.user.municipality_id
+        and muni is not None
+        and request.user.municipality_id == muni.id
+    )
     result = run_sovereign_agent_loop({
         "thread_id": thread_id,
         "trigger_source": "Darja_Voice" if audio_file is not None else "Darja_Text",
         "citizen_identifier": request.user.username,
         "municipality_code": muni.code if muni else data["municipality_code"],
         "governorate": muni.governorate if muni else data["governorate"],
-        "proposal_id": data.get("proposal_id"),
-        "milestone_id": data.get("milestone_id"),
+        "proposal_id": proposal_id,
+        "milestone_id": milestone_id,
         "darja_input": darja_text,
-        "require_human_approval": data.get("require_human_approval", False),
-        "human_approved": data.get("human_approved", True),
+        "residency_verified": residency_verified,
         "persist_to_db": True,
     })
 
@@ -102,12 +179,76 @@ def darja_intent_endpoint(request):
         "policy_violations": result.get("policy_violations", []),
         "retry_count": result.get("retry_count", 0),
         "awaiting_approval": result.get("awaiting_approval", False),
+        "execution_status": result.get("execution_status", ""),
         "skills_trace": result.get("skills_trace", []),
         "mcp_tools_invoked": result.get("mcp_tools_invoked", []),
-        "zk_receipt": result.get("zk_receipt", {}),
+        "commitment_receipt": result.get("commitment_receipt", {}),
         "llm_reasoning": result.get("llm_reasoning", ""),
         "final_explanation": result.get("final_explanation", ""),
     }, status=201)
+
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated])
+def agent_execution_decision_endpoint(request, thread_id):
+    """Approve or reject a thread paused at the human approval gate.
+
+    Only REGIONAL_AUDITOR (same municipality) or NATIONAL_ADMIN may decide.
+    The decision is recorded server-side and cannot be supplied by the darja
+    request that created the execution.
+    """
+    user = request.user
+    if user.role == StakeholderUser.Role.REGIONAL_AUDITOR:
+        pass
+    elif user.role == StakeholderUser.Role.NATIONAL_ADMIN:
+        pass
+    else:
+        return Response({"detail": "Rôle non autorisé pour cette décision."}, status=403)
+
+    execution = (
+        AgentLoopExecution.objects.select_related("municipality")
+        .filter(thread_id=thread_id)
+        .order_by("-created_at")
+        .first()
+    )
+    if execution is None:
+        return Response({"detail": "Exécution introuvable."}, status=404)
+    if user.role == StakeholderUser.Role.REGIONAL_AUDITOR:
+        if execution.municipality_id is None or user.municipality_id != execution.municipality_id:
+            return Response({"detail": "Cette exécution n'appartient pas à votre municipalité."}, status=403)
+    if execution.status != AgentLoopExecution.Status.AWAITING_APPROVAL:
+        return Response(
+            {"detail": f"Exécution non en attente d'approbation (statut={execution.status})."},
+            status=409,
+        )
+
+    serializer = HumanDecisionSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    decision = serializer.validated_data["decision"]
+    note = serializer.validated_data.get("note", "")
+
+    try:
+        result = resume_sovereign_agent_loop(
+            thread_id=thread_id,
+            approver_username=user.username,
+            approved=decision == "APPROVE",
+            note=note,
+        )
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=400)
+    except Exception:
+        LOGGER.exception("Failed to resume agent thread %s after human decision", thread_id)
+        return Response({"detail": "Erreur lors de la reprise du thread."}, status=500)
+
+    return Response({
+        "thread_id": thread_id,
+        "status": result.get("execution_status", ""),
+        "human_approved": bool(result.get("human_approved", False)),
+        "human_approver": result.get("human_approver", ""),
+        "awaiting_approval": bool(result.get("awaiting_approval", False)),
+        "commitment_receipt": result.get("commitment_receipt", {}),
+        "final_explanation": result.get("final_explanation", ""),
+    })
 
 
 @api_view(["GET"])
@@ -146,6 +287,21 @@ def anomalies_endpoint(request):
         engine = BaladiyaAnomalyEngine()
         milestone_id = request.data.get("milestone_id")
         if milestone_id:
+            milestone = (
+                Milestone.objects.select_related("project__proposal__municipality")
+                .filter(pk=milestone_id)
+                .first()
+            )
+            if milestone is None:
+                return Response({"detail": "Jalon introuvable."}, status=404)
+            if (
+                request.user.role != StakeholderUser.Role.NATIONAL_ADMIN
+                and request.user.municipality_id != milestone.project.proposal.municipality_id
+            ):
+                return Response(
+                    {"detail": "Ce jalon n'appartient pas à votre municipalité."},
+                    status=403,
+                )
             readings = list(
                 MunicipalTelemetryReading.objects.filter(milestone_id=milestone_id)
                 .order_by("observed_at", "event_id")
@@ -163,12 +319,13 @@ def anomalies_endpoint(request):
             report = engine.analyze_readings(readings)
             latest = report["latest_reading"]
             metrics = report.get("metrics", {})
+            event_municipality = milestone.project.proposal.municipality
             event = AnomalyAndForecastEvent.objects.create(
-                milestone_id=milestone_id,
-                municipality=request.user.municipality,
+                milestone=milestone,
+                municipality=event_municipality,
                 anomaly_type=latest["anomaly_type"],
                 severity=latest["severity"],
-                isolation_forest_score=float(latest["isolation_forest_score"]),
+                isolation_forest_score=latest.get("isolation_forest_score"),
                 disbursement_lag_pct=float(latest["disbursement_lag_pct"]),
                 geo_distance_km=float(latest["geo_distance_km"]),
                 forecasted_lag_24h=float(report["forecast_lag_next_horizon_pct"]),
@@ -181,6 +338,8 @@ def anomalies_endpoint(request):
                 "anomaly_type": event.anomaly_type,
                 "severity": event.severity,
                 "f1_snapshot": event.f1_snapshot,
+                "municipality_id": event_municipality.pk,
+                "municipality_code": event_municipality.code,
             })
             return Response({"event_id": event.pk, **report}, status=201)
 
@@ -212,16 +371,18 @@ def anomalies_endpoint(request):
 
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
-def zk_receipts_list_endpoint(request):
-    qs = OnChainZKReceipt.objects.select_related("agent_execution__municipality")
+def commitment_receipts_list_endpoint(request):
+    qs = OnChainCommitmentReceipt.objects.select_related("agent_execution__municipality")
     qs = _scope_by_municipality(qs, request.user, "agent_execution__municipality_id")
     rows = [
         {
             "id": r.pk,
             "thread_id": r.agent_execution.thread_id,
             "municipality": r.agent_execution.municipality.name if r.agent_execution.municipality else None,
-            "zk_commitment_hash": r.zk_commitment_hash,
-            "voter_nullifier_hash": r.voter_nullifier_hash,
+            "commitment_hash": r.commitment_hash,
+            "nullifier_hash": r.nullifier_hash,
+            "commitment_scheme": "SHA-256 salted hash commitment",
+            "is_zero_knowledge_proof": False,
             "tx_hash": r.tx_hash,
             "contract_address": r.contract_address,
             "block_number": r.block_number,
@@ -237,20 +398,22 @@ def zk_receipts_list_endpoint(request):
 
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
-def zk_receipt_verify_endpoint(request, pk):
+def commitment_receipt_verify_endpoint(request, pk):
     qs = _scope_by_municipality(
-        OnChainZKReceipt.objects.select_related("agent_execution"),
+        OnChainCommitmentReceipt.objects.select_related("agent_execution"),
         request.user,
         "agent_execution__municipality_id",
     )
     receipt = get_object_or_404(qs, pk=pk)
     on_chain = verify_settlement_on_chain(
-        receipt.zk_commitment_hash,
+        receipt.commitment_hash,
         contract_address=receipt.contract_address or None,
     )
     return Response({
         "receipt_id": receipt.pk,
-        "zk_commitment_hash": receipt.zk_commitment_hash,
+        "commitment_hash": receipt.commitment_hash,
+        "commitment_scheme": "SHA-256 salted hash commitment",
+        "is_zero_knowledge_proof": False,
         "tx_hash": receipt.tx_hash,
         "on_chain_check": on_chain,
     })
@@ -259,7 +422,7 @@ def zk_receipt_verify_endpoint(request, pk):
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def agent_executions_endpoint(request):
-    qs = AgentLoopExecution.objects.select_related("municipality", "zk_receipt")
+    qs = AgentLoopExecution.objects.select_related("municipality", "commitment_receipt")
     qs = _scope_by_municipality(qs, request.user, "municipality_id")
     rows = [
         {
@@ -267,14 +430,22 @@ def agent_executions_endpoint(request):
             "thread_id": e.thread_id,
             "trigger_source": e.trigger_source,
             "municipality": e.municipality.name if e.municipality else None,
+            "status": e.status,
             "darja_transcript": e.darja_transcript,
             "parsed_intent": e.parsed_intent_json,
             "mcp_tools_invoked": e.mcp_tools_invoked,
             "skills_executed": e.skills_executed,
             "policy_violations": e.policy_violations,
             "retry_count": e.retry_count,
+            "human_approved": e.human_approved,
+            "human_approver": e.human_approver,
+            "confidence_score": e.confidence_score,
             "final_recommendation": e.final_recommendation,
-            "tx_hash": e.zk_receipt.tx_hash if hasattr(e, "zk_receipt") else None,
+            "tx_hash": (
+                e.commitment_receipt.tx_hash
+                if hasattr(e, "commitment_receipt")
+                else None
+            ),
             "created_at": e.created_at.isoformat(),
         }
         for e in qs[:50]
@@ -283,10 +454,17 @@ def agent_executions_endpoint(request):
 
 
 @api_view(["GET", "POST"])
-@permission_classes([permissions.AllowAny])
+@permission_classes([IsAuthenticatedOrN8NWebhook])
 def external_context_endpoint(request):
-    """Inbound boundary webhook for n8n scheduled Open-Meteo / open-data sync."""
+    """Boundary endpoint: authenticated read + secret-authenticated n8n webhook write."""
     if request.method == "GET":
+        if not request.user or not request.user.is_authenticated:
+            return Response({"detail": "Authentification requise."}, status=401)
+        if request.user.role not in StakeholderUser.Role.values:
+            return Response({"detail": "Rôle non autorisé."}, status=403)
+        qs = _scope_external_events(
+            ExternalContextEvent.objects.all(), request.user
+        )
         events = [
             {
                 "id": e.pk,
@@ -296,19 +474,32 @@ def external_context_endpoint(request):
                 "payload": e.payload_json,
                 "received_at": e.received_at.isoformat(),
             }
-            for e in ExternalContextEvent.objects.all()[:20]
+            for e in qs[:20]
         ]
         return Response({"count": len(events), "results": events})
 
     expected_secret = os.getenv("N8N_SHARED_SECRET", "").strip()
-    if expected_secret and request.headers.get("X-N8N-Secret", "") != expected_secret:
+    if not expected_secret or expected_secret in {
+        "change-me-in-production",
+        "replace-with-shared-webhook-secret",
+    }:
+        LOGGER.error("N8N_SHARED_SECRET is not configured; rejecting inbound n8n webhook.")
+        return Response(
+            {"detail": "Webhook secret is not configured on the server."},
+            status=503,
+        )
+    provided_secret = request.headers.get("X-N8N-Secret", "")
+    if not provided_secret or not hmac.compare_digest(provided_secret, expected_secret):
         return Response({"detail": "Invalid n8n webhook secret."}, status=403)
 
+    serializer = ExternalContextSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
     event = ExternalContextEvent.objects.create(
-        source=str(request.data.get("source", "n8n-open-meteo"))[:64],
-        governorate=str(request.data.get("governorate", "Kasserine"))[:64],
-        municipality_code=str(request.data.get("municipality_code", "sbeitla"))[:32],
-        payload_json=request.data.get("payload", request.data),
+        source=data["source"][:64],
+        governorate=data["governorate"][:64],
+        municipality_code=data["municipality_code"][:32],
+        payload_json=data["payload"],
     )
     broadcast_live_event("external_context", {
         "id": event.pk,
@@ -322,19 +513,22 @@ def external_context_endpoint(request):
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def sse_events_stream(request):
-    """Server-Sent Events (SSE) snapshot stream of recent anomalies and ZK receipts."""
+    """Server-Sent Events (SSE) snapshot stream of recent anomalies and commitment receipts."""
     anomalies = list(
         _scope_by_municipality(AnomalyAndForecastEvent.objects.all(), request.user, "municipality_id")
         .values("id", "anomaly_type", "severity", "disbursement_lag_pct", "detected_at")[:5]
     )
     receipts = list(
-        _scope_by_municipality(OnChainZKReceipt.objects.all(), request.user, "agent_execution__municipality_id")
-        .values("id", "tx_hash", "zk_commitment_hash", "block_number", "is_verified_on_chain")[:5]
+        _scope_by_municipality(
+            OnChainCommitmentReceipt.objects.all(),
+            request.user,
+            "agent_execution__municipality_id",
+        ).values("id", "tx_hash", "commitment_hash", "block_number", "is_verified_on_chain")[:5]
     )
 
     def event_generator():
         yield f"event: anomalies_snapshot\ndata: {json.dumps(anomalies, default=str)}\n\n"
-        yield f"event: zk_receipts_snapshot\ndata: {json.dumps(receipts, default=str)}\n\n"
+        yield f"event: commitment_receipts_snapshot\ndata: {json.dumps(receipts, default=str)}\n\n"
 
     response = StreamingHttpResponse(event_generator(), content_type="text/event-stream")
     response["Cache-Control"] = "no-cache"

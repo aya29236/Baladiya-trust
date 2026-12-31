@@ -35,14 +35,15 @@ from tunisovereign_core.api_funding_tranches import (
 from tunisovereign_core.api_cost_estimation import estimate_proposal_cost
 from tunisovereign_core.api_reviews import InspectionReviewView
 from tunisovereign_core.api_v1_extra import (
+    agent_execution_decision_endpoint,
     agent_executions_endpoint,
     anomalies_endpoint,
+    commitment_receipt_verify_endpoint,
+    commitment_receipts_list_endpoint,
     darja_intent_endpoint,
     external_context_endpoint,
     sse_events_stream,
     telemetry_list_endpoint,
-    zk_receipt_verify_endpoint,
-    zk_receipts_list_endpoint,
 )
 from tunisovereign_core.auth_api import (
     BaladiyaLoginView,
@@ -165,19 +166,24 @@ urlpatterns += [
         name="anomalies-list",
     ),
     path(
-        "api/v1/zk-receipts/",
-        zk_receipts_list_endpoint,
-        name="zk-receipts-list",
+        "api/v1/commitment-receipts/",
+        commitment_receipts_list_endpoint,
+        name="commitment-receipts-list",
     ),
     path(
-        "api/v1/zk-receipts/<int:pk>/verify/",
-        zk_receipt_verify_endpoint,
-        name="zk-receipt-verify",
+        "api/v1/commitment-receipts/<int:pk>/verify/",
+        commitment_receipt_verify_endpoint,
+        name="commitment-receipt-verify",
     ),
     path(
         "api/v1/agent-executions/",
         agent_executions_endpoint,
         name="agent-executions",
+    ),
+    path(
+        "api/v1/agent-executions/<str:thread_id>/decision/",
+        agent_execution_decision_endpoint,
+        name="agent-execution-decision",
     ),
     path(
         "api/v1/external-context/",

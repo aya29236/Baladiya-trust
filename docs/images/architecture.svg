@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
   <rect width="1200" height="540" rx="14" fill="#0f172a"/>
   <text x="36" y="42" fill="#f8fafc" font-size="22" font-weight="700">Baladiya-Trust (Track 4) — 6-Layer Sovereign Multi-Protocol Agentic Architecture</text>
-  <text x="36" y="66" fill="#94a3b8" font-size="13">Django 6 (REST + Strawberry GraphQL + gRPC + Channels) · Scikit-Learn IsolationForest · Cyclic LangGraph (Groq + FastMCP) · Foundry Anvil ZK · n8n</text>
+  <text x="36" y="66" fill="#94a3b8" font-size="13">Django 6 (REST + Strawberry GraphQL + gRPC + Channels) · Scikit-Learn IsolationForest · Cyclic LangGraph (Groq + FastMCP) · Foundry Anvil Salted-Hash Commitments · n8n</text>
 
   <!-- Column 1: Sources -->
   <rect x="30" y="92" width="205" height="415" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
@@ -63,7 +63,7 @@
   <rect x="536" y="376" width="213" height="106" rx="8" fill="#0f172a" stroke="#a855f7"/>
   <text x="550" y="400" fill="#f8fafc" font-size="13" font-weight="600">FastMCP + 3 Skills</text>
   <text x="550" y="418" fill="#94a3b8" font-size="11">BaladiyaTreasuryMCP Resources/Tools</text>
-  <text x="550" y="436" fill="#94a3b8" font-size="11">DarjaClusterer · QFMath · ZKVoter</text>
+  <text x="550" y="436" fill="#94a3b8" font-size="11">DarjaClusterer · QFMath · CommitmentSkill</text>
   <text x="550" y="454" fill="#c084fc" font-size="11">AGENTS.md / SKILL.md Harness</text>
 
   <!-- Column 4: Persistence & Blockchain -->
@@ -83,7 +83,7 @@
   <rect x="811" y="362" width="153" height="120" rx="8" fill="#0f172a" stroke="#f59e0b"/>
   <text x="823" y="388" fill="#f8fafc" font-size="13" font-weight="600">Foundry Anvil EVM</text>
   <text x="823" y="408" fill="#94a3b8" font-size="11">TuniSovereignLedger.sol</text>
-  <text x="823" y="426" fill="#94a3b8" font-size="11">Salted ZK Commitments</text>
+  <text x="823" y="426" fill="#94a3b8" font-size="11">Salted SHA-256 Commitments</text>
   <text x="823" y="444" fill="#94a3b8" font-size="11">Anti-Sybil Nullifiers</text>
   <text x="823" y="462" fill="#fbbf24" font-size="11">ChainID 31337 (:8545)</text>
 
@@ -95,7 +95,7 @@
   <text x="1034" y="198" fill="#94a3b8" font-size="11">Governorate Map</text>
   <text x="1034" y="216" fill="#94a3b8" font-size="11">ML Anomaly Charts</text>
   <text x="1034" y="234" fill="#94a3b8" font-size="11">Darja Console</text>
-  <text x="1034" y="252" fill="#94a3b8" font-size="11">ZK Proof Verifier</text>
+  <text x="1034" y="252" fill="#94a3b8" font-size="11">Commitment Registry (not ZK)</text>
   <text x="1034" y="274" fill="#34d399" font-size="11">Port 8501</text>
 
   <rect x="1024" y="325" width="132" height="145" rx="8" fill="#0f172a" stroke="#10b981"/>
