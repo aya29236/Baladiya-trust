@@ -626,22 +626,33 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
         if state.get("proposal_id"):
             proposal = CitizenProposal.objects.filter(pk=state.get("proposal_id")).first()
 
-        latest = (state.get("anomaly_report") or {}).get("latest_reading") or {}
-        if latest.get("is_anomaly"):
-            AnomalyAndForecastEvent.objects.create(
-                milestone_id=state.get("milestone_id"),
-                municipality=muni,
-                anomaly_type=latest.get("anomaly_type", "ANOMALY"),
-                severity=latest.get("severity", "MEDIUM"),
-                isolation_forest_score=latest.get("isolation_forest_score"),
-                disbursement_lag_pct=float(latest.get("disbursement_lag_pct", 0.0)),
-                geo_distance_km=float(latest.get("geo_distance_km", 0.0)),
-                forecasted_lag_24h=float(
-                    (state.get("anomaly_report") or {}).get("forecast_lag_next_horizon_pct") or 0.0
-                ),
-            )
-
         thread_id = state.get("thread_id", "baladiya-thread")
+        anomaly_report = state.get("anomaly_report") or {}
+        latest = anomaly_report.get("latest_reading") or {}
+        if latest.get("is_anomaly"):
+            lag_value = latest.get("disbursement_lag_pct")
+            geo_value = latest.get("geo_distance_km")
+            forecast_value = anomaly_report.get("forecast_lag_next_horizon_pct")
+            if lag_value is None or geo_value is None or forecast_value is None:
+                LOGGER.warning(
+                    "Skipping anomaly persistence for thread=%s: incomplete metric payload "
+                    "(lag=%r, geo=%r, forecast=%r); refusing to fabricate 0.0 values.",
+                    thread_id,
+                    lag_value,
+                    geo_value,
+                    forecast_value,
+                )
+            else:
+                AnomalyAndForecastEvent.objects.create(
+                    milestone_id=state.get("milestone_id"),
+                    municipality=muni,
+                    anomaly_type=latest.get("anomaly_type", "ANOMALY"),
+                    severity=latest.get("severity", "MEDIUM"),
+                    isolation_forest_score=latest.get("isolation_forest_score"),
+                    disbursement_lag_pct=float(lag_value),
+                    geo_distance_km=float(geo_value),
+                    forecasted_lag_24h=float(forecast_value),
+                )
         status = state.get("execution_status")
         if not status or status == "PENDING":
             if state.get("awaiting_approval"):

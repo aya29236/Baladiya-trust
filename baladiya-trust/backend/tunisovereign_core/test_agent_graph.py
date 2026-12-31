@@ -83,6 +83,9 @@ class PolicyAndReplanTests(SimpleTestCase):
 
         # The anomaly report is not part of the update and the input object is untouched.
         self.assertNotIn("anomaly_report", result)
+        self.assertNotIn("latest_reading", result)
+        self.assertNotIn("disbursement_lag_pct", result)
+        self.assertNotIn("geo_distance_km", result)
         self.assertEqual(anomaly_report["latest_reading"]["disbursement_lag_pct"], 37.0)
         self.assertEqual(anomaly_report["latest_reading"]["geo_distance_km"], 240.5)
         self.assertEqual(result["approved_amount_tnd"], 0.0)
@@ -260,6 +263,41 @@ class HumanGateInvariantTests(SimpleTestCase):
                     approver_username="auditor1",
                     approved=True,
                 )
+
+
+    def test_persistence_skips_incomplete_anomaly_instead_of_writing_zero_lag(self):
+        fake_event_model = type("EventModel", (), {})()
+        from unittest.mock import MagicMock
+
+        fake_event_model.objects = MagicMock()
+        fake_execution_model = MagicMock()
+        fake_execution_model.objects.filter.return_value.order_by.return_value.first.return_value = None
+        fake_muni_model = MagicMock()
+        fake_muni_model.objects.filter.return_value.first.return_value = None
+        state = {
+            "thread_id": "thread-incomplete-anomaly",
+            "municipality_code": "sbeitla",
+            "anomaly_report": {
+                "status": "AVAILABLE",
+                "latest_reading": {
+                    "is_anomaly": True,
+                    "anomaly_type": "PROGRESS_LAG",
+                    "severity": "CRITICAL",
+                    # Missing disbursement_lag_pct/geo_distance_km must not become 0.0.
+                },
+                "forecast_lag_next_horizon_pct": None,
+            },
+            "execution_status": "BLOCKED",
+        }
+        with patch("tunisovereign_core.models.AnomalyAndForecastEvent", fake_event_model), \
+                patch("tunisovereign_core.models.AgentLoopExecution", fake_execution_model), \
+                patch("tunisovereign_core.models.Municipality", fake_muni_model), \
+                patch("tunisovereign_core.models.CitizenProposal", MagicMock()), \
+                patch("tunisovereign_core.models.OnChainCommitmentReceipt", MagicMock()), \
+                patch.object(agent_module, "broadcast_live_event"), \
+                patch.object(agent_module, "notify_n8n_boundary"):
+            agent_module._persist_execution_and_notify(state, "blocked")
+        fake_event_model.objects.create.assert_not_called()
 
 
 class _null_context:

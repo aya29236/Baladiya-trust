@@ -489,7 +489,12 @@ def external_context_endpoint(request):
             status=503,
         )
     provided_secret = request.headers.get("X-N8N-Secret", "")
-    if not provided_secret or not hmac.compare_digest(provided_secret, expected_secret):
+    # Compare bytes so malformed/non-ASCII headers return 403 instead of raising
+    # TypeError inside hmac.compare_digest (str-only comparison requires ASCII).
+    if not provided_secret or not hmac.compare_digest(
+        provided_secret.encode("utf-8", errors="replace"),
+        expected_secret.encode("utf-8", errors="replace"),
+    ):
         return Response({"detail": "Invalid n8n webhook secret."}, status=403)
 
     serializer = ExternalContextSerializer(data=request.data)

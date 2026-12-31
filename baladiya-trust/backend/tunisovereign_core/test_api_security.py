@@ -94,16 +94,28 @@ class ExternalContextSecurityTests(BaseSecurityTestCase):
 
     def test_post_fails_closed_when_server_secret_is_missing_or_placeholder(self):
         client = APIClient()
-        for configured in ("", "change-me-in-production", "replace-with-shared-webhook-secret"):
+        body = {"source": "n8n", "governorate": "Kasserine", "municipality_code": "sbeitla", "payload": {}}
+        for configured in ("", "  ", "change-me-in-production", "replace-with-shared-webhook-secret"):
             with self.subTest(configured=configured):
                 with patch.dict(os.environ, {"N8N_SHARED_SECRET": configured}, clear=False):
-                    response = client.post(
-                        self.url,
-                        {"source": "n8n", "governorate": "Kasserine", "municipality_code": "sbeitla", "payload": {}},
-                        format="json",
-                        HTTP_X_N8N_SECRET="",
+                    anonymous_response = client.post(self.url, body, format="json", HTTP_X_N8N_SECRET="")
+                    # Even an authenticated user cannot turn POST into a non-webhook bypass.
+                    authenticated_client = APIClient()
+                    authenticated_client.force_authenticate(user=self.coop_a)
+                    authenticated_response = authenticated_client.post(
+                        self.url, body, format="json", HTTP_X_N8N_SECRET=configured,
                     )
-                self.assertEqual(response.status_code, 503)
+                self.assertEqual(anonymous_response.status_code, 503)
+                self.assertEqual(authenticated_response.status_code, 503)
+
+    def test_post_with_non_ascii_header_returns_403_not_500(self):
+        client = APIClient()
+        body = {"source": "n8n", "governorate": "Kasserine", "municipality_code": "sbeitla", "payload": {}}
+        with patch.dict(os.environ, {"N8N_SHARED_SECRET": "real-test-secret"}, clear=False):
+            response = client.post(
+                self.url, body, format="json", HTTP_X_N8N_SECRET="wrong-sécret",
+            )
+        self.assertEqual(response.status_code, 403)
 
     def test_post_rejects_missing_or_wrong_secret(self):
         client = APIClient()

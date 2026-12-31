@@ -67,6 +67,25 @@ class SettingsSecurityDefaultsTests(SimpleTestCase):
         self.assertIs(data["CORS_ALLOW_ALL_ORIGINS"], False)
         self.assertEqual(data["CORS_ALLOWED_ORIGINS"], ["http://localhost:8000"])
 
+    def test_debug_only_true_for_explicit_truthy_values(self):
+        base = {
+            "DJANGO_SECRET_KEY": "test-only-settings-secret-0123456789abcdef",
+            "DB_ENGINE": "django.db.backends.sqlite3",
+        }
+        for raw, expected in (
+            ("False", False),
+            ("false", False),
+            ("0", False),
+            ("maybe", False),
+            ("True", True),
+            ("true", True),
+        ):
+            with self.subTest(raw=raw):
+                result = _run_settings_probe({**base, "DJANGO_DEBUG": raw})
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                data = json.loads(result.stdout.strip().splitlines()[-1])
+                self.assertIs(data["DEBUG"], expected)
+
     def test_missing_or_default_postgres_password_is_rejected(self):
         base = {
             "DJANGO_SECRET_KEY": "test-only-settings-secret-0123456789abcdef",
