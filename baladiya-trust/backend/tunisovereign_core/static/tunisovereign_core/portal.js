@@ -120,13 +120,22 @@ async function submitDarja(event) {
     });
     const intent = res.parsed_intent || {};
     const receipt = res.commitment_receipt || {};
-    const tx = receipt.tx_hash ? receipt.tx_hash.slice(0, 18) + "..." : "Not anchored";
     const answer = res.llm_reasoning || res.final_explanation || "";
+    const meta = [
+      `Topic: ${intent.normalized_title || "-"}`,
+      `Urgency: ${intent.urgency || "-"}`,
+      `Thread: ${res.thread_id}`,
+      `Status: ${res.execution_status || "-"}`,
+    ];
+    if (res.execution_status !== "ANSWERED") {
+      const tx = receipt.tx_hash ? receipt.tx_hash.slice(0, 18) + "..." : "Not anchored";
+      meta.push(`Commitment Tx (salted hash, not ZK): ${tx}`);
+    }
     out.replaceChildren();
     out.appendChild(el("div", { text: answer }));
     out.appendChild(el("div", {
       className: "muted status-inline",
-      text: `Topic: ${intent.normalized_title || "-"} · Urgency: ${intent.urgency || "-"} · Thread: ${res.thread_id} · Status: ${res.execution_status || "-"} · Commitment Tx (salted hash, not ZK): ${tx}`,
+      text: meta.join(" · "),
     }));
     showStatus(`Darja request processed (${res.thread_id}).`);
   } catch (err) {

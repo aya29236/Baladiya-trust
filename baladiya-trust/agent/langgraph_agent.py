@@ -15,7 +15,9 @@ Integrates:
 import json
 import logging
 import os
+import re
 import sys
+import unicodedata
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -211,15 +213,206 @@ def _load_candidate_proposals(municipality_code: str, exclude_id=None) -> list[d
         return []
 
 
+_CATEGORY_KEYWORDS = {
+    "LIGHTING": (
+        "dhaw", "dhou", "dhaou", "lighting", "eclairage", "lampadaire",
+        "lampadaires", "lamp", "led", "lumiere",
+    ),
+    "ROAD": ("tri9", "route", "routes", "road", "bitumage", "asphalte", "trottoir"),
+    "SCHOOL": ("ecole", "ecoles", "school", "lycee", "lycees"),
+    "WASTE": ("poubelle", "poubelles", "dechet", "dechets", "waste", "ordure", "ordures"),
+}
+_BUDGET_QUESTION_KEYWORDS = (
+    "qaddech", "geddech", "guidah", "9addech", "kadech", "9adech",
+    "combien", "budget", "mizaneya", "how much",
+)
+
+
+def _normalise_for_match(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", (text or "").casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _contains_keyword(normalised_text: str, keyword: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", normalised_text) is not None
+
+
+def _heuristic_work_category(normalised_text: str) -> str:
+    for category, keywords in _CATEGORY_KEYWORDS.items():
+        if any(_contains_keyword(normalised_text, keyword) for keyword in keywords):
+            return category
+    return "PUBLIC_WORKS"
+
+
+def _heuristic_intent_type(normalised_text: str) -> str:
+    if any(_contains_keyword(normalised_text, keyword) for keyword in _BUDGET_QUESTION_KEYWORDS):
+        return "BUDGET_QUESTION"
+    return "PROPOSAL_SUBMISSION"
+
+
+def _format_tnd(value: Decimal) -> str:
+    return f"{Decimal(value):,.3f} TND"
+
+
+def _load_budget_question_facts(
+    municipality_code: str,
+    year: int,
+    work_category: str,
+) -> dict[str, Any]:
+    """Read budget facts for one server-bound municipality from Django ORM."""
+    if not municipality_code:
+        return {"status": "NO_MUNICIPALITY"}
+    try:
+        import django
+        from django.apps import apps as django_apps
+
+        if not django_apps.ready:
+            os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+            django.setup()
+        from django.db.models import Sum
+        from tunisovereign_core.models import (
+            BudgetEnvelope,
+            CitizenProposal,
+            Contribution,
+            Municipality,
+        )
+
+        muni = Municipality.objects.filter(code=municipality_code).first()
+        if muni is None:
+            return {"status": "MUNICIPALITY_NOT_FOUND", "municipality_code": municipality_code}
+        budget = BudgetEnvelope.objects.filter(municipality=muni, year=year).first()
+        proposals_qs = CitizenProposal.objects.filter(municipality=muni)
+        if budget is not None:
+            proposals_qs = proposals_qs.filter(budget=budget)
+        proposals = list(
+            proposals_qs.only("id", "title", "description", "estimated_cost").order_by("pk")
+        )
+        keywords = _CATEGORY_KEYWORDS.get(work_category)
+        if keywords:
+            proposals = [
+                proposal for proposal in proposals
+                if any(
+                    _contains_keyword(
+                        _normalise_for_match(f"{proposal.title} {proposal.description}"),
+                        keyword,
+                    )
+                    for keyword in keywords
+                )
+            ]
+        proposal_ids = [proposal.pk for proposal in proposals]
+        contributions = {
+            row["proposal_id"]: row["total"]
+            for row in Contribution.objects.filter(proposal_id__in=proposal_ids)
+            .values("proposal_id")
+            .annotate(total=Sum("amount"))
+        }
+        return {
+            "status": "AVAILABLE",
+            "municipality_name": muni.name,
+            "municipality_code": muni.code,
+            "year": year,
+            "budget_id": budget.pk if budget is not None else None,
+            "budget_total": budget.total_amount if budget is not None else None,
+            "work_category": work_category,
+            "proposals": [
+                {
+                    "title": proposal.title,
+                    "estimated_cost": proposal.estimated_cost,
+                    "direct_contributions": contributions.get(proposal.pk),
+                }
+                for proposal in proposals
+            ],
+        }
+    except Exception as exc:
+        LOGGER.warning(
+            "Budget question DB lookup failed for municipality=%s year=%s: %s",
+            municipality_code,
+            year,
+            exc,
+        )
+        return {"status": "UNAVAILABLE", "error": str(exc)}
+
+
+def _build_budget_question_answer(
+    municipality_code: str,
+    year: int,
+    work_category: str,
+) -> str:
+    """Build a read-only answer from real database rows; never invent figures."""
+    facts = _load_budget_question_facts(municipality_code, year, work_category)
+    status = facts.get("status")
+    if status == "NO_MUNICIPALITY":
+        return "No municipality is bound to this request, so I cannot read a municipal budget figure."
+    if status == "MUNICIPALITY_NOT_FOUND":
+        return "I could not find this municipality in the budget database, so I cannot give a figure."
+    if status != "AVAILABLE":
+        return (
+            "I could not read the municipal budget data right now, so I cannot give a "
+            "budget figure. No number is invented."
+        )
+
+    muni_name = facts["municipality_name"]
+    budget_total = facts.get("budget_total")
+    parts = []
+    if budget_total is not None:
+        parts.append(
+            f"{muni_name} {year}: the municipal budget envelope (matching pool) is "
+            f"{_format_tnd(budget_total)}."
+        )
+    else:
+        parts.append(f"No {year} municipal budget envelope is recorded for {muni_name}.")
+
+    proposals = facts.get("proposals") or []
+    if work_category == "PUBLIC_WORKS":
+        label = "municipal"
+        if proposals:
+            parts.append("Recorded proposals with budget data:")
+        else:
+            parts.append("No proposals with budget data are recorded for that envelope.")
+    else:
+        label = work_category.casefold().replace("_", " ")
+        if proposals:
+            parts.append(
+                f"There is no separate {label}-specific budget line in the database."
+            )
+        else:
+            parts.append(
+                f"There is no separate {label}-specific budget line in the database. "
+                f"No {label}-related proposal is recorded for that budget."
+            )
+
+    if proposals:
+        proposal_parts = []
+        for proposal in proposals:
+            detail_parts = []
+            estimated_cost = proposal.get("estimated_cost")
+            if estimated_cost is not None:
+                detail_parts.append(f"estimated cost {_format_tnd(estimated_cost)}")
+            direct = proposal.get("direct_contributions")
+            if direct is not None:
+                detail_parts.append(f"direct contributions {_format_tnd(direct)}")
+            suffix = f" ({'; '.join(detail_parts)})" if detail_parts else ""
+            proposal_parts.append(f"'{proposal['title']}'{suffix}")
+        if work_category == "PUBLIC_WORKS":
+            parts.append("; ".join(proposal_parts) + ".")
+        else:
+            parts.append(
+                f"{label.capitalize()}-related proposals recorded: "
+                f"{'; '.join(proposal_parts)}."
+            )
+    return " ".join(parts)
+
+
 def intake_darja_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     """Node 1: Parse Tunisian Darja/French input with Groq LLM + semantic clustering skill."""
     darja_text = state.get("darja_input", "")
     default_muni = state.get("municipality_code", "")
+    normalised_text = _normalise_for_match(darja_text)
 
     parsed = {
         "detected_dialect": "ar-TN / fr",
-        "work_category": "PUBLIC_WORKS",
-        "intent_type": "PROPOSAL_SUBMISSION",
+        "work_category": _heuristic_work_category(normalised_text),
+        "intent_type": _heuristic_intent_type(normalised_text),
         "urgency": "HIGH" if any(w in darja_text.lower() for w in ["urgent", "habtet", "retard", "dhaw", "tri9"]) else "MEDIUM",
         "normalized_title": darja_text[:120],
         "llm_provider": "heuristic-fallback",
@@ -342,6 +535,44 @@ def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     proposal_id = state.get("proposal_id")
 
     allocation: dict[str, Any] = {}
+    parsed_intent = state.get("parsed_intent") or {}
+    if state.get("flow_type") == "QUESTION" and parsed_intent.get("intent_type") == "BUDGET_QUESTION":
+        facts = _load_budget_question_facts(
+            muni_code,
+            year,
+            str(parsed_intent.get("work_category", "PUBLIC_WORKS")),
+        )
+        budget_total = facts.get("budget_total")
+        allocation = {
+            "status": "DATABASE_LOOKUP" if facts.get("status") == "AVAILABLE" else facts.get("status", "UNAVAILABLE"),
+            "municipality_code": muni_code,
+            "municipality": facts.get("municipality_name"),
+            "year": year,
+            "budget_id": facts.get("budget_id"),
+            "matching_pool": str(budget_total) if budget_total is not None else None,
+            "proposals": [
+                {
+                    "title": proposal["title"],
+                    "estimated_cost": (
+                        str(proposal["estimated_cost"])
+                        if proposal.get("estimated_cost") is not None else None
+                    ),
+                    "direct_contributions": (
+                        str(proposal["direct_contributions"])
+                        if proposal.get("direct_contributions") is not None else None
+                    ),
+                }
+                for proposal in facts.get("proposals", [])
+            ],
+        }
+        return {
+            "mcp_allocation": allocation,
+            "mcp_tools_invoked": mcp_tools,
+            "skills_trace": skills,
+            "approved_amount_tnd": 0.0,
+            "budget_cap_tnd": float(budget_total) if budget_total is not None else 0.0,
+        }
+
     llm = _get_groq_llm()
 
     # True ReAct tool-calling step via Groq bind_tools when LLM is available
@@ -680,6 +911,26 @@ def anchor_settlement_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
 
 def synthesize_report_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     """Node 6: Synthesize via Groq, persist ORM records, broadcast via Channels & n8n."""
+    parsed_intent = state.get("parsed_intent") or {}
+    if state.get("flow_type") == "QUESTION" and parsed_intent.get("intent_type") == "BUDGET_QUESTION":
+        answer = _build_budget_question_answer(
+            state.get("municipality_code", ""),
+            int(state.get("year", 2026)),
+            str(parsed_intent.get("work_category", "PUBLIC_WORKS")),
+        )
+        status = state.get("execution_status", "")
+        if status in {"", "PENDING"}:
+            status = "ANSWERED"
+        if state.get("persist_to_db", True):
+            updated_state = dict(state)
+            updated_state["execution_status"] = status
+            _persist_execution_and_notify(updated_state, answer)
+        return {
+            "llm_reasoning": answer,
+            "final_explanation": answer,
+            "execution_status": status,
+        }
+
     latest = (state.get("anomaly_report") or {}).get("latest_reading") or {}
     receipt = state.get("commitment_receipt", {})
     summary = (
