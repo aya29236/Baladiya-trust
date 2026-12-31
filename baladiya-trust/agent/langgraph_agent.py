@@ -27,6 +27,7 @@ from langchain_core.tools import tool
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 LOGGER = logging.getLogger("baladiya.agent")
 
@@ -47,12 +48,35 @@ from tunisovereign_core.realtime import broadcast_live_event, notify_n8n_boundar
 from tunisovereign_core.residency_commitment_skill import ResidencyCommitmentSkill  # noqa: E402
 
 
+class ParsedIntent(BaseModel):
+    """Strict allowlist of LLM-produced intent fields.
+
+    Identity, role and municipality never come from the model; extra keys are
+    dropped by Pydantic and invalid values fall back to the heuristic parser.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    detected_dialect: str = Field(default="ar-TN / fr", max_length=64)
+    work_category: Literal["LIGHTING", "ROAD", "SCHOOL", "WASTE", "PUBLIC_WORKS"]
+    intent_type: Literal[
+        "BUDGET_QUESTION",
+        "PROPOSAL_SUBMISSION",
+        "FIELD_ALERT",
+        "PROPOSAL_AND_AUDIT",
+    ]
+    urgency: Literal["LOW", "MEDIUM", "HIGH"]
+    normalized_title: str = Field(max_length=200)
+
+
 class BaladiyaAgentState(TypedDict, total=False):
     thread_id: str
     trigger_source: str
     citizen_identifier: str
+    requested_by_id: int | None
     municipality_code: str
     governorate: str
+    flow_type: str
     year: int
     proposal_id: int | None
     milestone_id: int | None
@@ -155,19 +179,49 @@ def _parse_json_response(raw_text: str) -> dict[str, Any]:
     return json.loads(cleaned.strip())
 
 
+def _load_candidate_proposals(municipality_code: str, exclude_id=None) -> list[dict]:
+    """Load real candidate proposals for the server-bound municipality.
+
+    Returns an empty list (never invented sample rows) if the database is not
+    available in the current process.
+    """
+    if not municipality_code:
+        return []
+    try:
+        import django
+        from django.apps import apps as django_apps
+
+        if not django_apps.ready:
+            os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+            django.setup()
+        from tunisovereign_core.models import CitizenProposal, Municipality
+
+        muni = Municipality.objects.filter(code=municipality_code).first()
+        if muni is None:
+            return []
+        qs = CitizenProposal.objects.filter(municipality_id=muni.pk)
+        if exclude_id:
+            qs = qs.exclude(pk=exclude_id)
+        return list(qs.order_by("-created_at").values("id", "municipality_id", "title")[:50])
+    except Exception as exc:
+        LOGGER.warning(
+            "Candidate proposal lookup skipped for municipality=%s: %s",
+            municipality_code,
+            exc,
+        )
+        return []
+
+
 def intake_darja_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
     """Node 1: Parse Tunisian Darja/French input with Groq LLM + semantic clustering skill."""
     darja_text = state.get("darja_input", "")
-    default_gov = state.get("governorate", "Kasserine")
-    default_muni = state.get("municipality_code", "sbeitla")
+    default_muni = state.get("municipality_code", "")
 
     parsed = {
         "detected_dialect": "ar-TN / fr",
-        "governorate": default_gov,
-        "municipality_code": default_muni,
         "work_category": "PUBLIC_WORKS",
-        "intent_type": "PROPOSAL_AND_AUDIT",
-        "urgency": "HIGH" if any(w in darja_text.lower() for w in ["urgent", "habtet", "retard", "dhaw", "tri9"]) else "NORMAL",
+        "intent_type": "PROPOSAL_SUBMISSION",
+        "urgency": "HIGH" if any(w in darja_text.lower() for w in ["urgent", "habtet", "retard", "dhaw", "tri9"]) else "MEDIUM",
         "normalized_title": darja_text[:120],
         "llm_provider": "heuristic-fallback",
     }
@@ -178,51 +232,113 @@ def intake_darja_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
             prompt = (
                 "You understand Tunisian Darja, Arabizi, French, and English civic requests "
                 "(e.g., dhaw=lighting, tri9=road, houma=neighborhood, qaddech/geddech/guidah=how much cost). "
-                "Extract JSON with keys: detected_dialect, governorate, municipality_code, "
+                "Extract JSON with keys: detected_dialect, "
                 "work_category (LIGHTING|ROAD|SCHOOL|WASTE|PUBLIC_WORKS), "
                 "intent_type (BUDGET_QUESTION|PROPOSAL_SUBMISSION|FIELD_ALERT|PROPOSAL_AND_AUDIT), "
                 "urgency (LOW|MEDIUM|HIGH), normalized_title (accurate French/English civic title). "
-                "Return ONLY valid JSON."
+                "Do not include municipality, governorate, user or role fields. Return ONLY valid JSON."
             )
             resp = llm.invoke([
                 SystemMessage(content=prompt),
-                HumanMessage(content=f"Input: {darja_text}\nDefault governorate: {default_gov}, code: {default_muni}"),
+                HumanMessage(content=f"Input: {darja_text}"),
             ])
             llm_json = _parse_json_response(str(resp.content))
-            parsed.update({k: v for k, v in llm_json.items() if v})
+            validated = ParsedIntent.model_validate(llm_json)
+            parsed.update(validated.model_dump())
             parsed["llm_provider"] = f"groq:{os.getenv('GROQ_MODEL', 'openai/gpt-oss-120b')}"
+        except (ValueError, TypeError, ValidationError) as exc:
+            LOGGER.warning(
+                "Groq Darja intent output rejected; using heuristic fallback: %s",
+                exc,
+            )
+            parsed["llm_warning"] = "invalid_model_output_fallback"
         except Exception as exc:
             LOGGER.warning("Groq Darja intent parsing failed; using heuristic fallback: %s", exc, exc_info=True)
-            parsed["llm_warning"] = str(exc)
+            parsed["llm_warning"] = "provider_error_fallback"
+
+    # The audit flow is only entered when the server has a real milestone or
+    # explicit telemetry; everything else is a read-only citizen question and
+    # never reaches the money policy gate or ledger.
+    flow_type = "AUDIT" if (
+        state.get("milestone_id") is not None or state.get("telemetry_readings")
+    ) else "QUESTION"
 
     skills = list(state.get("skills_trace", []))
     cluster_skill = DarjaProposalClustererSkill()
+    candidates = state.get("candidate_proposals")
+    if candidates is None:
+        candidates = _load_candidate_proposals(default_muni, exclude_id=state.get("proposal_id"))
+    muni_id = candidates[0]["municipality_id"] if candidates else 0
     source_proposal = {
         "id": state.get("proposal_id") or 0,
-        "municipality_id": 1,
+        "municipality_id": muni_id,
         "title": parsed["normalized_title"] or darja_text,
     }
-    candidates = state.get("candidate_proposals") or [
-        {"id": 101, "municipality_id": 1, "title": "Installation d'éclairage public dans le quartier"},
-        {"id": 102, "municipality_id": 1, "title": "Réparation de la route principale du quartier"},
-    ]
-    cluster_report = cluster_skill.execute(source_proposal, candidates, threshold=0.55)
+    cluster_report = cluster_skill.execute(source_proposal, candidates or [], threshold=0.55)
     skills.append("DarjaProposalClustererSkill")
 
     return {
         "parsed_intent": parsed,
-        "governorate": parsed.get("governorate", default_gov),
-        "municipality_code": parsed.get("municipality_code", default_muni),
+        "flow_type": flow_type,
         "cluster_report": cluster_report,
         "skills_trace": skills,
     }
 
 
+def _proposal_in_municipality(proposal_id, municipality_code: str) -> bool:
+    if proposal_id is None or not municipality_code:
+        return False
+    try:
+        import django
+        from django.apps import apps as django_apps
+
+        if not django_apps.ready:
+            os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+            django.setup()
+        from tunisovereign_core.models import CitizenProposal
+
+        return CitizenProposal.objects.filter(
+            pk=int(proposal_id),
+            municipality__code=municipality_code,
+        ).exists()
+    except Exception as exc:
+        LOGGER.warning(
+            "Proposal scope check failed for proposal_id=%s municipality=%s: %s",
+            proposal_id,
+            municipality_code,
+            exc,
+        )
+        return False
+
+
+def _server_bound_tool_args(
+    tool_name: str,
+    *,
+    muni_code: str,
+    year: int,
+    proposal_id,
+) -> dict | None:
+    """Bind tool arguments from server state; never trust model-chosen IDs."""
+    if tool_name in {"mcp_read_municipal_budget", "mcp_simulate_quadratic_funding"}:
+        return {"municipality_code": muni_code, "year": year}
+    if tool_name == "mcp_analyze_proposal_funding":
+        if not _proposal_in_municipality(proposal_id, muni_code):
+            return None
+        return {"proposal_id": int(proposal_id)}
+    return None
+
+
 def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
-    """Node 2: ReAct LLM tool-calling over BaladiyaTreasuryMCP tools + QF math skill."""
+    """Node 2: ReAct LLM tool-calling over BaladiyaTreasuryMCP tools + QF math skill.
+
+    The LLM chooses *which* tool to call, but all tool arguments (municipality,
+    year, proposal_id) are bound from server state.  A model-chosen
+    proposal_id or municipality_code is ignored and cannot read another
+    municipality's data.
+    """
     mcp_tools = list(state.get("mcp_tools_invoked", []))
     skills = list(state.get("skills_trace", []))
-    muni_code = state.get("municipality_code", "sbeitla")
+    muni_code = state.get("municipality_code", "")
     year = int(state.get("year", 2026))
     proposal_id = state.get("proposal_id")
 
@@ -242,25 +358,39 @@ def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
                 ),
                 HumanMessage(
                     content=(
-                        f"Check municipality_code='{muni_code}', year={year}, proposal_id={proposal_id}."
+                        f"Inspect the municipal budget and simulate quadratic funding for year={year}."
                     )
                 ),
             ]
             ai_msg = llm_with_tools.invoke(messages)
             messages.append(ai_msg)
             for tc in getattr(ai_msg, "tool_calls", []) or []:
-                tool_fn = MCP_TOOL_MAP.get(tc["name"])
+                tool_name = tc.get("name")
+                tool_fn = MCP_TOOL_MAP.get(tool_name)
                 if tool_fn is None:
                     continue
+                bound_args = _server_bound_tool_args(
+                    tool_name,
+                    muni_code=muni_code,
+                    year=year,
+                    proposal_id=proposal_id,
+                )
+                if bound_args is None:
+                    LOGGER.warning("Rejected MCP tool call %s: server-side scope check failed.", tool_name)
+                    messages.append(ToolMessage(
+                        content="ERROR: tool call rejected by server-side scope policy",
+                        tool_call_id=tc.get("id"),
+                    ))
+                    continue
                 try:
-                    tool_out = tool_fn.invoke(tc["args"])
-                    mcp_tools.append(f"BaladiyaTreasuryMCP::{tc['name']}")
+                    tool_out = tool_fn.invoke(bound_args)
+                    mcp_tools.append(f"BaladiyaTreasuryMCP::{tool_name}")
                     if isinstance(tool_out, dict):
                         allocation.update(tool_out)
-                    messages.append(ToolMessage(content=json.dumps(tool_out), tool_call_id=tc["id"]))
+                    messages.append(ToolMessage(content=json.dumps(tool_out), tool_call_id=tc.get("id")))
                 except Exception as tool_exc:
-                    LOGGER.warning("MCP tool %s failed: %s", tc.get("name"), tool_exc, exc_info=True)
-                    messages.append(ToolMessage(content=f"ERROR: {tool_exc}", tool_call_id=tc["id"]))
+                    LOGGER.warning("MCP tool %s failed: %s", tool_name, tool_exc, exc_info=True)
+                    messages.append(ToolMessage(content=f"ERROR: {tool_exc}", tool_call_id=tc.get("id")))
         except Exception as exc:
             LOGGER.warning("ReAct tool-calling step failed; falling back to direct MCP call: %s", exc, exc_info=True)
 
@@ -268,7 +398,7 @@ def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
         try:
             from mcp_server.baladiya_mcp import analyze_proposal, load_budget, simulate_budget
 
-            if proposal_id is not None:
+            if proposal_id is not None and _proposal_in_municipality(proposal_id, muni_code):
                 allocation = analyze_proposal(int(proposal_id))
                 mcp_tools.append("BaladiyaTreasuryMCP::analyze_proposal_funding")
             else:
@@ -288,10 +418,13 @@ def mcp_treasury_react_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
             mcp_tools.append("BaladiyaTreasuryMCP::unavailable")
 
     skills.append("QuadraticFundingMathSkill")
-    approved_amount = float(
+    simulated_total = float(
         Decimal(str(allocation.get("simulated_total") or allocation.get("total_matching_simulated") or "0"))
     )
     budget_cap = float(Decimal(str(allocation.get("matching_pool") or "0")))
+    # Read-only question flow: figures are for explanation only and must never
+    # look like an approved disbursement amount.
+    approved_amount = 0.0 if state.get("flow_type") == "QUESTION" else simulated_total
 
     return {
         "mcp_allocation": allocation,
@@ -591,12 +724,19 @@ def synthesize_report_node(state: BaladiyaAgentState) -> BaladiyaAgentState:
             LOGGER.warning("Groq synthesis failed; using deterministic summary: %s", exc, exc_info=True)
 
     final_reasoning = reasoning or summary
+    status = state.get("execution_status", "")
+    if state.get("flow_type") == "QUESTION" and status in {"", "PENDING"}:
+        status = "ANSWERED"
     if state.get("persist_to_db", True):
-        _persist_execution_and_notify(state, final_reasoning)
+        updated_state = dict(state)
+        if status != state.get("execution_status", ""):
+            updated_state["execution_status"] = status
+        _persist_execution_and_notify(updated_state, final_reasoning)
 
     return {
         "llm_reasoning": final_reasoning,
         "final_explanation": summary,
+        "execution_status": status,
     }
 
 
@@ -617,6 +757,7 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
             CitizenProposal,
             Municipality,
             OnChainCommitmentReceipt,
+            StakeholderUser,
         )
 
         muni = Municipality.objects.filter(
@@ -625,6 +766,9 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
         proposal = None
         if state.get("proposal_id"):
             proposal = CitizenProposal.objects.filter(pk=state.get("proposal_id")).first()
+        requested_by = None
+        if state.get("requested_by_id"):
+            requested_by = StakeholderUser.objects.filter(pk=state.get("requested_by_id")).first()
 
         thread_id = state.get("thread_id", "baladiya-thread")
         anomaly_report = state.get("anomaly_report") or {}
@@ -655,7 +799,9 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
                 )
         status = state.get("execution_status")
         if not status or status == "PENDING":
-            if state.get("awaiting_approval"):
+            if state.get("flow_type") == "QUESTION":
+                status = "ANSWERED"
+            elif state.get("awaiting_approval"):
                 status = "AWAITING_APPROVAL"
             elif state.get("human_approved"):
                 status = "SETTLED"
@@ -672,6 +818,9 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
         execution_fields = {
             "municipality": muni,
             "proposal": proposal,
+            "requested_by": requested_by
+            if requested_by is not None
+            else (existing.requested_by if existing is not None else None),
             "trigger_source": state.get("trigger_source", "Darja_Voice_Or_Text"),
             "darja_transcript": state.get("darja_input", ""),
             "parsed_intent_json": state.get("parsed_intent", {}),
@@ -700,12 +849,19 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
 
         receipt = state.get("commitment_receipt") or {}
         if receipt.get("commitment_hash") and receipt.get("tx_hash"):
+            record = receipt.get("record") or {}
             OnChainCommitmentReceipt.objects.update_or_create(
                 agent_execution=execution,
                 defaults={
                     "commitment_hash": receipt["commitment_hash"],
                     "nullifier_hash": receipt.get("nullifier_hash", ""),
                     "public_inputs_json": receipt.get("public_inputs", {}),
+                    "record_version": str(receipt.get("record_version") or record.get("version") or "")[:16],
+                    "record_json": record if isinstance(record, dict) else {},
+                    "salt_hex": receipt.get("verification_salt", ""),
+                    "commitment_scheme": receipt.get(
+                        "commitment_scheme", "SHA-256 salted hash commitment"
+                    )[:64],
                     "tx_hash": receipt["tx_hash"],
                     "contract_address": receipt.get("contract_address", ""),
                     "block_number": int(receipt.get("block_number", 0)),
@@ -717,6 +873,7 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
         event_payload = {
             "thread_id": execution.thread_id,
             "status": execution.status,
+            "requested_by_id": execution.requested_by_id,
             "municipality_id": muni.pk if muni else None,
             "municipality_code": muni.code if muni else state.get("municipality_code"),
             "governorate": state.get("governorate"),
@@ -730,6 +887,13 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
         notify_n8n_boundary("agent_settlement", event_payload)
     except Exception:
         LOGGER.exception("Failed to persist AgentLoopExecution / OnChainCommitmentReceipt")
+
+
+def _route_after_treasury(state: BaladiyaAgentState) -> Literal["question", "audit"]:
+    """Citizen question flow is read-only: no anomaly gate, no ledger, no money."""
+    if state.get("flow_type") == "QUESTION":
+        return "question"
+    return "audit"
 
 
 def build_baladiya_graph(checkpointer=None):
@@ -746,7 +910,14 @@ def build_baladiya_graph(checkpointer=None):
 
     builder.add_edge(START, "intake_darja")
     builder.add_edge("intake_darja", "mcp_treasury")
-    builder.add_edge("mcp_treasury", "ml_audit")
+    builder.add_conditional_edges(
+        "mcp_treasury",
+        _route_after_treasury,
+        {
+            "question": "synthesize_report",
+            "audit": "ml_audit",
+        },
+    )
     builder.add_edge("ml_audit", "policy_gate")
     builder.add_conditional_edges(
         "policy_gate",
@@ -777,6 +948,18 @@ def build_baladiya_graph(checkpointer=None):
 _MEMORY_SAVER = MemorySaver()
 
 
+def _truthy_env(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _memory_fallback_allowed() -> bool:
+    return (
+        os.getenv("DB_ENGINE", "").strip() == "django.db.backends.sqlite3"
+        or _truthy_env("DJANGO_DEBUG")
+        or _truthy_env("ALLOW_IN_MEMORY_CHECKPOINTER")
+    )
+
+
 @contextmanager
 def _postgres_or_memory_checkpointer():
     db_host = os.getenv("POSTGRES_HOST", "").strip()
@@ -797,11 +980,16 @@ def _postgres_or_memory_checkpointer():
             saver = saver_cm.__enter__()
             saver.setup()
         except Exception as exc:
-            LOGGER.warning("PostgresSaver unavailable; falling back to in-memory checkpointer: %s", exc)
             if saver_cm is not None:
                 saver_cm.__exit__(None, None, None)
             saver_cm = None
             saver = None
+            if not _memory_fallback_allowed():
+                raise RuntimeError(
+                    "PostgreSQL LangGraph checkpointer unavailable in production; "
+                    "refusing to silently fall back to in-memory state."
+                ) from exc
+            LOGGER.warning("PostgresSaver unavailable; using explicit dev/test memory fallback: %s", exc)
 
         if saver is not None:
             try:
@@ -809,6 +997,11 @@ def _postgres_or_memory_checkpointer():
             finally:
                 saver_cm.__exit__(None, None, None)
             return
+    elif not _memory_fallback_allowed():
+        raise RuntimeError(
+            "Production requires PostgreSQL (POSTGRES_HOST) for the LangGraph checkpointer; "
+            "refusing to use in-memory state."
+        )
     yield _MEMORY_SAVER
 
 

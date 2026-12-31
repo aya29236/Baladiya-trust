@@ -11,9 +11,14 @@ from uuid import uuid4
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, serializers
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import (
+    api_view,
+    permission_classes,
+    throttle_classes,
+)
 from rest_framework.response import Response
 
+from .commitments import public_commitment_receipt, verify_commitment
 from .ml_anomaly import BaladiyaAnomalyEngine
 from .models import (
     AgentLoopExecution,
@@ -26,7 +31,14 @@ from .models import (
     OnChainCommitmentReceipt,
     StakeholderUser,
 )
+from .policies import (
+    visible_anomalies,
+    visible_commitment_receipts,
+    visible_executions,
+    visible_telemetry,
+)
 from .realtime import broadcast_live_event
+from .throttles import AgentRateThrottle, AudioUploadRateThrottle
 
 LOGGER = logging.getLogger("baladiya.api")
 
@@ -41,11 +53,30 @@ from agent.langgraph_agent import (  # noqa: E402
 )
 from contracts.web3_ledger_client import verify_settlement_on_chain  # noqa: E402
 
+MAX_AUDIO_BYTES = 5 * 1024 * 1024
+ALLOWED_AUDIO_EXTENSIONS = {"mp3", "wav", "ogg", "m4a", "webm"}
+ALLOWED_AUDIO_CONTENT_TYPES = {
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/ogg",
+    "audio/mp4",
+    "audio/x-m4a",
+    "audio/webm",
+    "application/octet-stream",
+}
+ANOMALY_WRITER_ROLES = {
+    StakeholderUser.Role.REGIONAL_AUDITOR,
+    StakeholderUser.Role.NATIONAL_ADMIN,
+    StakeholderUser.Role.AGENT_SERVICE,
+}
+
 
 class DarjaIntentSerializer(serializers.Serializer):
     darja_text = serializers.CharField(required=False, allow_blank=True, max_length=4000)
-    municipality_code = serializers.CharField(required=False, default="sbeitla", max_length=32)
-    governorate = serializers.CharField(required=False, default="Kasserine", max_length=64)
+    municipality_code = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    governorate = serializers.CharField(required=False, allow_blank=True, max_length=64)
     proposal_id = serializers.IntegerField(required=False, allow_null=True)
     milestone_id = serializers.IntegerField(required=False, allow_null=True)
 
@@ -78,14 +109,6 @@ class IsAuthenticatedOrN8NWebhook(permissions.BasePermission):
         return bool(request.user and request.user.is_authenticated)
 
 
-def _scope_by_municipality(queryset, user, muni_lookup: str):
-    if user.role == StakeholderUser.Role.NATIONAL_ADMIN:
-        return queryset
-    if user.municipality_id is None:
-        return queryset.none()
-    return queryset.filter(**{muni_lookup: user.municipality_id})
-
-
 def _scope_external_events(queryset, user):
     if user.role == StakeholderUser.Role.NATIONAL_ADMIN:
         return queryset
@@ -94,8 +117,26 @@ def _scope_external_events(queryset, user):
     return queryset.filter(municipality_code=user.municipality.code)
 
 
+def _validate_audio_upload(upload) -> str | None:
+    if upload is None:
+        return None
+    if upload.size is None or upload.size <= 0:
+        return "Fichier audio vide."
+    if upload.size > MAX_AUDIO_BYTES:
+        return "Fichier audio trop volumineux (max 5 Mo)."
+    name = (upload.name or "").lower()
+    extension = name.rsplit(".", 1)[1] if "." in name else ""
+    if extension not in ALLOWED_AUDIO_EXTENSIONS:
+        return "Format audio non pris en charge (mp3, wav, ogg, m4a, webm)."
+    content_type = (getattr(upload, "content_type", "") or "").lower().split(";")[0].strip()
+    if content_type and content_type not in ALLOWED_AUDIO_CONTENT_TYPES:
+        return "Type MIME audio non autorisé."
+    return None
+
+
 @api_view(["POST"])
 @permission_classes([permissions.IsAuthenticated])
+@throttle_classes([AgentRateThrottle, AudioUploadRateThrottle])
 def darja_intent_endpoint(request):
     """Ingest Tunisian Darja voice audio or text and run the stateful LangGraph loop."""
     serializer = DarjaIntentSerializer(data=request.data)
@@ -105,6 +146,9 @@ def darja_intent_endpoint(request):
     darja_text = (data.get("darja_text") or "").strip()
     audio_file = request.FILES.get("audio")
     if audio_file is not None:
+        upload_error = _validate_audio_upload(audio_file)
+        if upload_error:
+            return Response({"detail": upload_error}, status=400)
         try:
             transcript = transcribe_darja_audio(audio_file.read(), filename=audio_file.name)
             darja_text = f"{darja_text} {transcript}".strip()
@@ -115,11 +159,21 @@ def darja_intent_endpoint(request):
     if not darja_text:
         return Response({"detail": "Fournissez 'darja_text' ou un fichier 'audio'."}, status=400)
 
-    muni = None
-    if request.user.municipality_id:
-        muni = request.user.municipality
+    user = request.user
+    if user.municipality_id:
+        muni = user.municipality
+    elif user.role in (
+        StakeholderUser.Role.NATIONAL_ADMIN,
+        StakeholderUser.Role.AGENT_SERVICE,
+    ):
+        muni = Municipality.objects.filter(code=data.get("municipality_code", "")).first()
+        if muni is None:
+            return Response({"detail": "Municipalité introuvable."}, status=400)
     else:
-        muni = Municipality.objects.filter(code=data["municipality_code"]).first()
+        return Response(
+            {"detail": "Votre compte doit être rattaché à une municipalité."},
+            status=400,
+        )
 
     proposal_id = data.get("proposal_id")
     milestone_id = data.get("milestone_id")
@@ -127,8 +181,8 @@ def darja_intent_endpoint(request):
         proposal = CitizenProposal.objects.filter(pk=proposal_id).first()
         if proposal is None:
             return Response({"detail": "Proposition introuvable."}, status=400)
-        if request.user.role != StakeholderUser.Role.NATIONAL_ADMIN:
-            if muni is None or proposal.municipality_id != muni.id:
+        if user.role != StakeholderUser.Role.NATIONAL_ADMIN:
+            if proposal.municipality_id != muni.id:
                 return Response(
                     {"detail": "Cette proposition n'appartient pas à votre municipalité."},
                     status=403,
@@ -141,8 +195,8 @@ def darja_intent_endpoint(request):
         )
         if milestone is None:
             return Response({"detail": "Jalon introuvable."}, status=400)
-        if request.user.role != StakeholderUser.Role.NATIONAL_ADMIN:
-            if muni is None or milestone.project.proposal.municipality_id != muni.id:
+        if user.role != StakeholderUser.Role.NATIONAL_ADMIN:
+            if milestone.project.proposal.municipality_id != muni.id:
                 return Response(
                     {"detail": "Ce jalon n'appartient pas à votre municipalité."},
                     status=403,
@@ -152,16 +206,24 @@ def darja_intent_endpoint(request):
     # another user's checkpointed conversation.
     thread_id = f"darja-{uuid4().hex[:12]}"
     residency_verified = bool(
-        request.user.municipality_id
-        and muni is not None
-        and request.user.municipality_id == muni.id
+        user.municipality_id == muni.id
+        and (
+            user.residency_status == StakeholderUser.ResidencyStatus.VERIFIED
+            or user.role
+            in (
+                StakeholderUser.Role.REGIONAL_AUDITOR,
+                StakeholderUser.Role.NATIONAL_ADMIN,
+                StakeholderUser.Role.AGENT_SERVICE,
+            )
+        )
     )
     result = run_sovereign_agent_loop({
         "thread_id": thread_id,
         "trigger_source": "Darja_Voice" if audio_file is not None else "Darja_Text",
-        "citizen_identifier": request.user.username,
-        "municipality_code": muni.code if muni else data["municipality_code"],
-        "governorate": muni.governorate if muni else data["governorate"],
+        "citizen_identifier": user.username,
+        "requested_by_id": user.pk,
+        "municipality_code": muni.code,
+        "governorate": muni.governorate,
         "proposal_id": proposal_id,
         "milestone_id": milestone_id,
         "darja_input": darja_text,
@@ -182,7 +244,9 @@ def darja_intent_endpoint(request):
         "execution_status": result.get("execution_status", ""),
         "skills_trace": result.get("skills_trace", []),
         "mcp_tools_invoked": result.get("mcp_tools_invoked", []),
-        "commitment_receipt": result.get("commitment_receipt", {}),
+        "commitment_receipt": public_commitment_receipt(
+            result.get("commitment_receipt") or {}
+        ),
         "llm_reasoning": result.get("llm_reasoning", ""),
         "final_explanation": result.get("final_explanation", ""),
     }, status=201)
@@ -198,11 +262,10 @@ def agent_execution_decision_endpoint(request, thread_id):
     request that created the execution.
     """
     user = request.user
-    if user.role == StakeholderUser.Role.REGIONAL_AUDITOR:
-        pass
-    elif user.role == StakeholderUser.Role.NATIONAL_ADMIN:
-        pass
-    else:
+    if user.role not in (
+        StakeholderUser.Role.REGIONAL_AUDITOR,
+        StakeholderUser.Role.NATIONAL_ADMIN,
+    ):
         return Response({"detail": "Rôle non autorisé pour cette décision."}, status=403)
 
     execution = (
@@ -246,7 +309,9 @@ def agent_execution_decision_endpoint(request, thread_id):
         "human_approved": bool(result.get("human_approved", False)),
         "human_approver": result.get("human_approver", ""),
         "awaiting_approval": bool(result.get("awaiting_approval", False)),
-        "commitment_receipt": result.get("commitment_receipt", {}),
+        "commitment_receipt": public_commitment_receipt(
+            result.get("commitment_receipt") or {}
+        ),
         "final_explanation": result.get("final_explanation", ""),
     })
 
@@ -254,10 +319,9 @@ def agent_execution_decision_endpoint(request, thread_id):
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def telemetry_list_endpoint(request):
-    qs = MunicipalTelemetryReading.objects.select_related(
+    qs = visible_telemetry(request.user).select_related(
         "milestone__project__proposal__municipality"
     ).order_by("-observed_at")
-    qs = _scope_by_municipality(qs, request.user, "milestone__project__proposal__municipality_id")
     milestone_id = request.query_params.get("milestone_id")
     if milestone_id:
         qs = qs.filter(milestone_id=milestone_id)
@@ -284,6 +348,11 @@ def telemetry_list_endpoint(request):
 @permission_classes([permissions.IsAuthenticated])
 def anomalies_endpoint(request):
     if request.method == "POST":
+        if request.user.role not in ANOMALY_WRITER_ROLES:
+            return Response(
+                {"detail": "Rôle non autorisé pour déclencher une analyse d'anomalies."},
+                status=403,
+            )
         engine = BaladiyaAnomalyEngine()
         milestone_id = request.data.get("milestone_id")
         if milestone_id:
@@ -346,8 +415,7 @@ def anomalies_endpoint(request):
         benchmark = engine.fit_and_evaluate_synthetic_benchmark()
         return Response(benchmark, status=200)
 
-    qs = AnomalyAndForecastEvent.objects.select_related("municipality", "milestone")
-    qs = _scope_by_municipality(qs, request.user, "municipality_id")
+    qs = visible_anomalies(request.user).select_related("municipality", "milestone")
     rows = [
         {
             "id": item.pk,
@@ -372,8 +440,9 @@ def anomalies_endpoint(request):
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def commitment_receipts_list_endpoint(request):
-    qs = OnChainCommitmentReceipt.objects.select_related("agent_execution__municipality")
-    qs = _scope_by_municipality(qs, request.user, "agent_execution__municipality_id")
+    qs = visible_commitment_receipts(request.user).select_related(
+        "agent_execution__municipality"
+    )
     rows = [
         {
             "id": r.pk,
@@ -381,7 +450,7 @@ def commitment_receipts_list_endpoint(request):
             "municipality": r.agent_execution.municipality.name if r.agent_execution.municipality else None,
             "commitment_hash": r.commitment_hash,
             "nullifier_hash": r.nullifier_hash,
-            "commitment_scheme": "SHA-256 salted hash commitment",
+            "commitment_scheme": r.commitment_scheme or "SHA-256 salted hash commitment",
             "is_zero_knowledge_proof": False,
             "tx_hash": r.tx_hash,
             "contract_address": r.contract_address,
@@ -399,12 +468,17 @@ def commitment_receipts_list_endpoint(request):
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def commitment_receipt_verify_endpoint(request, pk):
-    qs = _scope_by_municipality(
-        OnChainCommitmentReceipt.objects.select_related("agent_execution"),
-        request.user,
-        "agent_execution__municipality_id",
+    receipt = get_object_or_404(
+        visible_commitment_receipts(request.user).select_related("agent_execution"),
+        pk=pk,
     )
-    receipt = get_object_or_404(qs, pk=pk)
+    recomputed_matches = bool(
+        receipt.record_json
+        and receipt.salt_hex
+        and verify_commitment(
+            receipt.record_json, receipt.salt_hex, receipt.commitment_hash
+        )
+    )
     on_chain = verify_settlement_on_chain(
         receipt.commitment_hash,
         contract_address=receipt.contract_address or None,
@@ -412,8 +486,9 @@ def commitment_receipt_verify_endpoint(request, pk):
     return Response({
         "receipt_id": receipt.pk,
         "commitment_hash": receipt.commitment_hash,
-        "commitment_scheme": "SHA-256 salted hash commitment",
+        "commitment_scheme": receipt.commitment_scheme or "SHA-256 salted hash commitment",
         "is_zero_knowledge_proof": False,
+        "commitment_recomputation_valid": recomputed_matches,
         "tx_hash": receipt.tx_hash,
         "on_chain_check": on_chain,
     })
@@ -422,8 +497,7 @@ def commitment_receipt_verify_endpoint(request, pk):
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def agent_executions_endpoint(request):
-    qs = AgentLoopExecution.objects.select_related("municipality", "commitment_receipt")
-    qs = _scope_by_municipality(qs, request.user, "municipality_id")
+    qs = visible_executions(request.user).select_related("municipality", "commitment_receipt")
     rows = [
         {
             "id": e.pk,
@@ -520,15 +594,12 @@ def external_context_endpoint(request):
 def sse_events_stream(request):
     """Server-Sent Events (SSE) snapshot stream of recent anomalies and commitment receipts."""
     anomalies = list(
-        _scope_by_municipality(AnomalyAndForecastEvent.objects.all(), request.user, "municipality_id")
+        visible_anomalies(request.user)
         .values("id", "anomaly_type", "severity", "disbursement_lag_pct", "detected_at")[:5]
     )
     receipts = list(
-        _scope_by_municipality(
-            OnChainCommitmentReceipt.objects.all(),
-            request.user,
-            "agent_execution__municipality_id",
-        ).values("id", "tx_hash", "commitment_hash", "block_number", "is_verified_on_chain")[:5]
+        visible_commitment_receipts(request.user)
+        .values("id", "tx_hash", "commitment_hash", "block_number", "is_verified_on_chain")[:5]
     )
 
     def event_generator():

@@ -1,33 +1,37 @@
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16.4-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tunisovereign_db}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (use a strong unique value)}
-    ports:
-      - "5432:5432"
+    # No published host port: database is reachable only on the internal network.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-tunisovereign_db}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    security_opt:
+      - no-new-privileges:true
 
   redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    image: redis:7.4.1-alpine
+    # No published host port: cache is reachable only on the internal network.
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
+    security_opt:
+      - no-new-privileges:true
 
   anvil-blockchain:
-    image: ghcr.io/foundry-rs/foundry:latest
+    image: ghcr.io/foundry-rs/foundry:v1.0.0
     entrypoint: ["anvil", "--host", "0.0.0.0", "--port", "8545", "--block-time", "2"]
     ports:
-      - "8545:8545"
+      - "127.0.0.1:8545:8545"
+    security_opt:
+      - no-new-privileges:true
 
   backend:
     build: .
@@ -39,7 +43,7 @@ services:
     environment:
       PYTHONPATH: /app:/app/backend:/app/protos
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -47,31 +51,41 @@ services:
         condition: service_healthy
       anvil-blockchain:
         condition: service_started
+    security_opt:
+      - no-new-privileges:true
 
   grpc:
     build: .
+    # Local-only insecure override is explicit; set GRPC_TLS_CERT_FILE and
+    # GRPC_TLS_KEY_FILE to enable TLS (required outside loopback development).
     command: python grpc_service/baladiya_server.py --bind 0.0.0.0:50051
     env_file:
       - .env
     environment:
       PYTHONPATH: /app:/app/backend:/app/protos
+      GRPC_ALLOW_INSECURE_LOCAL: "true"
     ports:
-      - "50051:50051"
+      - "127.0.0.1:50051:50051"
     depends_on:
       db:
         condition: service_healthy
       backend:
         condition: service_started
+    security_opt:
+      - no-new-privileges:true
 
   dashboard:
+    # Disabled by default: `docker compose --profile dashboard up`.
+    profiles: ["dashboard"]
     build: .
     command: streamlit run dashboard/streamlit_command_center.py --server.port 8501 --server.address 0.0.0.0
     env_file:
       - .env
     environment:
       PYTHONPATH: /app:/app/backend:/app/protos
+      BALADIYA_ENABLE_LOCAL_DASHBOARD: "true"
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     depends_on:
       db:
         condition: service_healthy
@@ -81,9 +95,11 @@ services:
         condition: service_started
       backend:
         condition: service_started
+    security_opt:
+      - no-new-privileges:true
 
   n8n-boundary:
-    image: docker.n8n.io/n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:1.71.3
     env_file:
       - .env
     entrypoint:
@@ -95,10 +111,12 @@ services:
       - GENERIC_TIMEZONE=Africa/Tunis
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
     ports:
-      - "5678:5678"
+      - "127.0.0.1:5678:5678"
     volumes:
       - ./workflows:/home/node/.n8n/workflows
       - n8n_data:/home/node/.n8n
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   n8n_data:

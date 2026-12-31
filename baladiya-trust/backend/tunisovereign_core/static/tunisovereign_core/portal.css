@@ -134,3 +134,16 @@ td {
 .hidden {
   display: none;
 }
+
+.card-narrow {
+  max-width: 420px;
+  margin: 24px auto;
+}
+
+.mt-sm {
+  margin-top: 12px;
+}
+
+.status-inline {
+  margin-top: 6px;
+}

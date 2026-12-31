@@ -16,6 +16,8 @@ venv/
 *.sqlite3
 *.jsonl
 contracts/.deployed_ledger.json
+baladiya-trust/contracts/out/
+baladiya-trust/contracts/cache/
 
 # OS / IDE metadata
 .DS_Store

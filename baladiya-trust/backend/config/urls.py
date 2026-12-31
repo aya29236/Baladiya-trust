@@ -14,9 +14,12 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
+from pathlib import Path
+
 from django.contrib import admin
 from django.urls import include, path
 from django.views.generic import TemplateView
+from django.views.static import serve as static_serve
 from tunisovereign_core.api_proposal_clustering import SimilarProposalsView
 from tunisovereign_core.api_proposal_reviews import proposal_similarity_review
 
@@ -45,6 +48,7 @@ from tunisovereign_core.api_v1_extra import (
     sse_events_stream,
     telemetry_list_endpoint,
 )
+from tunisovereign_core.api_residency import residency_verify_endpoint
 from tunisovereign_core.auth_api import (
     BaladiyaLoginView,
     current_user,
@@ -195,7 +199,24 @@ urlpatterns += [
         sse_events_stream,
         name="sse-events-stream",
     ),
+    path(
+        "api/v1/residency/<int:user_id>/verify/",
+        residency_verify_endpoint,
+        name="residency-verify",
+    ),
 ]
+# Serve the portal's own static assets (no inline JS/CSS under the strict CSP).
+# In a larger deployment a reverse proxy or WhiteNoise would serve these files.
+_APP_STATIC_DIR = Path(__file__).resolve().parent.parent / "tunisovereign_core" / "static"
+urlpatterns += [
+    path(
+        "static/<path:path>",
+        static_serve,
+        {"document_root": _APP_STATIC_DIR},
+        name="app-static",
+    ),
+]
+
 urlpatterns += [
     path(
         "graphql/",

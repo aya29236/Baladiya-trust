@@ -16,17 +16,17 @@
       </div>
       <div id="user-bar" class="row-inline hidden">
         <span id="user-badge" class="muted"></span>
-        <button type="button" class="secondary" onclick="logout()">Sign Out</button>
+        <button type="button" id="logout-btn" class="secondary">Sign Out</button>
       </div>
     </header>
 
     <div id="status-msg" class="status-box hidden"></div>
 
     <!-- LOGIN -->
-    <section id="login-section" class="card" style="max-width: 420px; margin: 24px auto;">
+    <section id="login-section" class="card card-narrow">
       <h2>Sign In</h2>
       <p class="muted">Sign in with your Citizen or Municipal Auditor account (e.g. <code>citizen_ali</code> or <code>auditor_sbeitla</code>).</p>
-      <form onsubmit="handleLogin(event)">
+      <form id="login-form">
         <label for="username">Username</label>
         <input id="username" type="text" required placeholder="citizen_ali" />
         <label for="password">Password</label>
@@ -50,7 +50,7 @@
 
         <section class="card">
           <h2>Submit New Proposal</h2>
-          <form onsubmit="submitProposal(event)">
+          <form id="proposal-form">
             <label for="prop-title">Title</label>
             <input id="prop-title" type="text" required placeholder="Public LED lighting in Hay Ezzouhour" />
             <label for="prop-location">Neighborhood / Location</label>
@@ -65,21 +65,21 @@
       <div class="grid">
         <section class="card">
           <h2>Darja Assistant Request</h2>
-          <form onsubmit="submitDarja(event)">
+          <form id="darja-form">
             <label for="darja-text">Message (Darja / Arabizi / French)</label>
             <textarea id="darja-text" rows="2" required placeholder="Nhebou nzidou dhaw LED fil houma fi Sbeitla..."></textarea>
             <button id="darja-submit-btn" type="submit">Send Darja Request</button>
           </form>
-          <div id="darja-result" class="status-box hidden" style="margin-top: 12px; margin-bottom: 0;"></div>
+          <div id="darja-result" class="status-box hidden mt-sm"></div>
         </section>
 
         <section class="card">
           <h2>Quadratic Vote</h2>
-          <form onsubmit="submitVote(event)">
+          <form id="vote-form">
             <label for="vote-proposal-id">Approved Proposal ID</label>
             <input id="vote-proposal-id" type="number" min="1" value="1" required />
             <label for="vote-amount">Votes (1–10) &middot; Cost: <span id="vote-cost">16</span> credits</label>
-            <input id="vote-amount" type="number" min="1" max="10" value="4" oninput="document.getElementById('vote-cost').textContent = (this.value * this.value) || 0" required />
+            <input id="vote-amount" type="number" min="1" max="10" value="4" required />
             <button type="submit">Cast Quadratic Vote</button>
           </form>
         </section>
@@ -87,7 +87,7 @@
 
       <section class="card">
         <h2>Report Field Inspection</h2>
-        <form onsubmit="submitInspection(event)">
+        <form id="inspection-form">
           <div class="grid">
             <div>
               <label for="insp-milestone">Milestone ID</label>
@@ -124,7 +124,7 @@
             </thead>
             <tbody id="auditor-proposals-body"></tbody>
           </table>
-          <div id="similar-output" class="muted" style="margin-top: 10px;"></div>
+          <div id="similar-output" class="muted mt-sm"></div>
         </section>
 
         <section class="card">
@@ -141,7 +141,7 @@
       <div class="grid">
         <section class="card">
           <h2>Review Inspection</h2>
-          <form onsubmit="reviewInspection(event)">
+          <form id="review-form">
             <label for="rev-insp-id">Inspection ID</label>
             <input id="rev-insp-id" type="number" min="1" value="1" required />
             <label for="rev-decision">Decision</label>
@@ -157,7 +157,7 @@
 
         <section class="card">
           <h2>Validate Milestone</h2>
-          <form onsubmit="validateMilestone(event)">
+          <form id="validate-form">
             <label for="val-milestone-id">Milestone ID</label>
             <input id="val-milestone-id" type="number" min="1" value="1" required />
             <label for="val-insp-id">Validated Inspection ID</label>
@@ -181,250 +181,6 @@
     </main>
   </div>
 
-  <script>
-    const TOKEN_KEY = "baladiya_portal_access";
-
-    function showStatus(text) {
-      const box = document.getElementById("status-msg");
-      box.textContent = text;
-      box.classList.remove("hidden");
-    }
-
-    function clearStatus() {
-      document.getElementById("status-msg").classList.add("hidden");
-    }
-
-    async function apiFetch(url, options = {}) {
-      const token = localStorage.getItem(TOKEN_KEY);
-      const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-      if (token) headers["Authorization"] = "Bearer " + token;
-      const resp = await fetch(url, { ...options, headers });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.detail || JSON.stringify(data));
-      }
-      return data;
-    }
-
-    async function handleLogin(event) {
-      event.preventDefault();
-      clearStatus();
-      try {
-        const username = document.getElementById("username").value.trim();
-        const password = document.getElementById("password").value;
-        const tokens = await apiFetch("/api/auth/login/", {
-          method: "POST",
-          body: JSON.stringify({ username, password }),
-        });
-        localStorage.setItem(TOKEN_KEY, tokens.access);
-        await loadSession();
-      } catch (err) {
-        showStatus("Login failed: " + err.message);
-      }
-    }
-
-    function logout() {
-      localStorage.removeItem(TOKEN_KEY);
-      clearStatus();
-      document.getElementById("login-section").classList.remove("hidden");
-      document.getElementById("user-bar").classList.add("hidden");
-      document.getElementById("citizen-section").classList.add("hidden");
-      document.getElementById("auditor-section").classList.add("hidden");
-    }
-
-    async function loadSession() {
-      const token = localStorage.getItem(TOKEN_KEY);
-      if (!token) return;
-      try {
-        const me = await apiFetch("/api/auth/me/");
-        if (me.role !== "COOP_MEMBER" && me.role !== "REGIONAL_AUDITOR") {
-          localStorage.removeItem(TOKEN_KEY);
-          showStatus("This portal is reserved for Citizens (COOP_MEMBER) and Auditors (REGIONAL_AUDITOR).");
-          return;
-        }
-        document.getElementById("login-section").classList.add("hidden");
-        document.getElementById("user-bar").classList.remove("hidden");
-        document.getElementById("user-badge").textContent = `${me.username} (${me.role} — ${me.governorate || "Tunisia"})`;
-
-        if (me.role === "COOP_MEMBER") {
-          document.getElementById("citizen-section").classList.remove("hidden");
-          document.getElementById("auditor-section").classList.add("hidden");
-          await loadCitizenData();
-        } else {
-          document.getElementById("auditor-section").classList.remove("hidden");
-          document.getElementById("citizen-section").classList.add("hidden");
-          await loadAuditorData();
-        }
-      } catch (err) {
-        logout();
-      }
-    }
-
-    async function loadCitizenData() {
-      const proposals = await apiFetch("/api/v1/proposals/");
-      const tbody = document.getElementById("citizen-proposals-body");
-      tbody.innerHTML = proposals.length
-        ? proposals.map(p => `<tr><td>#${p.id}</td><td>${p.title}</td><td>${p.location_description || "-"}</td><td>${p.status}</td></tr>`).join("")
-        : `<tr><td colspan="4" class="muted">No proposals yet.</td></tr>`;
-    }
-
-    async function submitProposal(event) {
-      event.preventDefault();
-      try {
-        const created = await apiFetch("/api/v1/proposals/", {
-          method: "POST",
-          body: JSON.stringify({
-            title: document.getElementById("prop-title").value.trim(),
-            location_description: document.getElementById("prop-location").value.trim(),
-            description: document.getElementById("prop-desc").value.trim(),
-          }),
-        });
-        event.target.reset();
-        showStatus(`Proposal #${created.id} submitted (${created.status}).`);
-        await loadCitizenData();
-      } catch (err) {
-        showStatus("Error: " + err.message);
-      }
-    }
-
-    async function submitDarja(event) {
-      event.preventDefault();
-      const btn = document.getElementById("darja-submit-btn");
-      const out = document.getElementById("darja-result");
-      btn.disabled = true;
-      btn.textContent = "Processing...";
-      out.textContent = "Running Baladiya-Trust Darja agent...";
-      out.classList.remove("hidden");
-      try {
-        const res = await apiFetch("/api/v1/darja-intent/", {
-          method: "POST",
-          body: JSON.stringify({ darja_text: document.getElementById("darja-text").value.trim() }),
-        });
-        const intent = res.parsed_intent || {};
-        const receipt = res.commitment_receipt || {};
-        const tx = receipt.tx_hash ? receipt.tx_hash.slice(0, 18) + "..." : "Not anchored";
-        const answer = res.llm_reasoning || res.final_explanation;
-        out.replaceChildren();
-        const ansEl = document.createElement("div");
-        ansEl.textContent = answer;
-        const metaEl = document.createElement("div");
-        metaEl.className = "muted";
-        metaEl.style.marginTop = "6px";
-        metaEl.textContent = `Topic: ${intent.normalized_title || "-"} · Urgency: ${intent.urgency || "-"} · Thread: ${res.thread_id} · Status: ${res.execution_status || "-"} · Commitment Tx (salted hash, not ZK): ${tx}`;
-        out.appendChild(ansEl);
-        out.appendChild(metaEl);
-        showStatus(`Darja request processed (${res.thread_id}).`);
-      } catch (err) {
-        out.textContent = "Error: " + err.message;
-        showStatus("Error: " + err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Send Darja Request";
-      }
-    }
-
-    async function submitVote(event) {
-      event.preventDefault();
-      try {
-        const pid = document.getElementById("vote-proposal-id").value;
-        const votes = parseInt(document.getElementById("vote-amount").value, 10);
-        const res = await apiFetch(`/api/v1/proposals/${pid}/vote/`, {
-          method: "POST",
-          body: JSON.stringify({ votes }),
-        });
-        showStatus(`Vote saved on proposal #${pid}: ${res.votes ?? votes} votes.`);
-      } catch (err) {
-        showStatus("Vote error: " + err.message);
-      }
-    }
-
-    async function submitInspection(event) {
-      event.preventDefault();
-      try {
-        const created = await apiFetch("/api/v1/inspections/", {
-          method: "POST",
-          body: JSON.stringify({
-            milestone: parseInt(document.getElementById("insp-milestone").value, 10),
-            observed_progress: document.getElementById("insp-progress").value,
-            latitude: document.getElementById("insp-lat").value,
-            longitude: document.getElementById("insp-lon").value,
-            description: document.getElementById("insp-desc").value.trim(),
-          }),
-        });
-        showStatus(`Field inspection #${created.id} submitted (${created.observed_progress}%).`);
-      } catch (err) {
-        showStatus("Inspection error: " + err.message);
-      }
-    }
-
-    async function loadAuditorData() {
-      const [proposals, inspections, anomalies] = await Promise.all([
-        apiFetch("/api/v1/proposals/"),
-        apiFetch("/api/v1/inspections/"),
-        apiFetch("/api/v1/anomalies/"),
-      ]);
-
-      document.getElementById("auditor-proposals-body").innerHTML = proposals.length
-        ? proposals.map(p => `<tr><td>#${p.id}</td><td>${p.title}</td><td>${p.author_username}</td><td>${p.status}</td><td><button type="button" class="secondary" onclick="checkSimilar(${p.id})">Similar?</button></td></tr>`).join("")
-        : `<tr><td colspan="5" class="muted">No proposals found.</td></tr>`;
-
-      document.getElementById("auditor-inspections-body").innerHTML = inspections.length
-        ? inspections.map(i => `<tr><td>#${i.id}</td><td>#${i.milestone}</td><td>${i.observed_progress}%</td><td>${i.description}</td></tr>`).join("")
-        : `<tr><td colspan="4" class="muted">No inspections submitted yet.</td></tr>`;
-
-      const rows = anomalies.results || [];
-      document.getElementById("auditor-anomalies-body").innerHTML = rows.length
-        ? rows.map(a => `<tr><td>${a.anomaly_type}</td><td>${a.severity}</td><td>${Number(a.disbursement_lag_pct).toFixed(2)}%</td><td>${Number(a.geo_distance_km).toFixed(2)}</td><td>${(a.detected_at || "").slice(0, 19)}</td></tr>`).join("")
-        : `<tr><td colspan="5" class="muted">No anomalies logged yet.</td></tr>`;
-    }
-
-    async function checkSimilar(proposalId) {
-      try {
-        const res = await apiFetch(`/api/v1/proposals/${proposalId}/similar/`);
-        const matches = res.matches || [];
-        document.getElementById("similar-output").textContent = matches.length
-          ? `Similar to #${proposalId}: ` + matches.map(m => `#${m.proposal_id} (${m.similarity_score})`).join(", ")
-          : `No similar duplicates found for proposal #${proposalId}.`;
-      } catch (err) {
-        showStatus("Similarity check error: " + err.message);
-      }
-    }
-
-    async function reviewInspection(event) {
-      event.preventDefault();
-      try {
-        const id = document.getElementById("rev-insp-id").value;
-        const res = await apiFetch(`/api/v1/inspections/${id}/review/`, {
-          method: "POST",
-          body: JSON.stringify({
-            decision: document.getElementById("rev-decision").value,
-            comment: document.getElementById("rev-comment").value.trim(),
-          }),
-        });
-        showStatus(`Inspection #${id} reviewed: ${res.decision}.`);
-      } catch (err) {
-        showStatus("Review error: " + err.message);
-      }
-    }
-
-    async function validateMilestone(event) {
-      event.preventDefault();
-      try {
-        const mid = document.getElementById("val-milestone-id").value;
-        const res = await apiFetch(`/api/v1/milestones/${mid}/validate/`, {
-          method: "POST",
-          body: JSON.stringify({
-            inspection_id: parseInt(document.getElementById("val-insp-id").value, 10),
-            comment: document.getElementById("val-comment").value.trim(),
-          }),
-        });
-        showStatus(`Milestone #${mid} status: ${res.milestone_status}.`);
-      } catch (err) {
-        showStatus("Validation error: " + err.message);
-      }
-    }
-
-    loadSession();
-  </script>
+  <script src="{% static 'tunisovereign_core/portal.js' %}" defer></script>
 </body>
 </html>

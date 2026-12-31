@@ -40,6 +40,11 @@ def proposal_vote(request, pk):
             "Votre compte doit avoir une municipalité."
         )
 
+    if user.residency_status != StakeholderUser.ResidencyStatus.VERIFIED:
+        raise PermissionDenied(
+            "Votre résidence doit être vérifiée par un auditeur municipal avant de voter."
+        )
+
     source = get_object_or_404(
         CitizenProposal,
         pk=pk,

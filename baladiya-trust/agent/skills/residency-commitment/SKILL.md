@@ -26,5 +26,5 @@ no Groth16/PLONK prover, and no on-chain proof verifier. What it provides:
 `execute(citizen_identifier, municipality_code, governorate, budget_year=2026, residency_verified=True, credits_used=0, allocated_amount=0.0, budget_cap=10000.0, thread_id=..., anchor_on_chain=False) -> dict`
 
 - Enforces `residency_verified == True`, `credits_used <= 100`, and `allocated_amount <= budget_cap`.
-- Emits `nullifier_hash`, `commitment_hash`, `commitment_scheme`, `is_zero_knowledge_proof: False`, `public_inputs`.
+- Emits `nullifier_hash`, `commitment_hash`, `commitment_scheme`, `is_zero_knowledge_proof: False`, `public_inputs`, plus restricted off-chain `verification_salt` (32 random bytes) and canonical `record` so the commitment can be recomputed later via `commitments.py`. API responses strip the salt and record (`public_commitment_receipt`).
 - When `anchor_on_chain=True`, anchors through `contracts/web3_ledger_client.py` on `TuniSovereignLedger.sol` (`anchorSettlement`). If the RPC node is unreachable, nothing is anchored and `is_verified_on_chain` is `False`.

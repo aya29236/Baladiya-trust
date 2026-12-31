@@ -31,8 +31,8 @@ Citizens in Tunisian interior and peri-urban municipalities (e.g., **Sbeitla / K
    - Anchors salted SHA-256 commitment hashes and allocation bounds **without exposing citizen identity or GPS coordinates on-chain**. This is a salted hash commitment registry, **not** a zero-knowledge verifier: no ZK circuit or proof exists in this codebase, and API/GraphQL responses state `is_zero_knowledge_proof: false`.
    - If the EVM RPC is unreachable, no transaction is fabricated: `tx_hash` is empty and `is_verified_on_chain` is `false`.
 5. **Dual User Interfaces + `n8n` Boundary Automation**:
-   - **Streamlit + Plotly Command Center (`:8501`)**: Governorate geo-map (`scatter_map`), anomaly plots, interactive Darja LangGraph console, and live on-chain commitment receipt verifier.
-   - **Minimal Citizen & Auditor Web Portal (`http://localhost:8000/`)**: Role-scoped UI for citizens (`COOP_MEMBER`) and auditors (`REGIONAL_AUDITOR`) with automatic JWT token refresh.
+   - **Streamlit + Plotly Command Center (disabled by default; local `--profile dashboard` on `127.0.0.1:8501`)**: Read-only local operator view with governorate geo-map (`scatter_map`), anomaly plots, a read-only Darja question console, and on-chain commitment receipt verification. It is disabled unless `BALADIYA_ENABLE_LOCAL_DASHBOARD=true` is explicitly set.
+   - **Minimal Citizen & Auditor Web Portal (`http://localhost:8000/`)**: Role-scoped UI for citizens (`COOP_MEMBER`) and auditors (`REGIONAL_AUDITOR`), served with a strict CSP, static JavaScript (`portal.js`) and DOM `textContent` rendering (no raw HTML injection). The demo portal stores JWTs in `localStorage`; production deployments should prefer `HttpOnly`/`SameSite=Strict` cookies.
    - **Self-Hosted `n8n` (`:5678`)**: Boundary workflow (`baladiya-trust-boundary-001`) handling 6-hour Open-Meteo weather sync, inbound Darja webhooks, and outbound critical auditor alerts. Inbound n8n webhook POSTs to Django must include the shared `X-N8N-Secret` header; the endpoint fails closed (`503`) if `N8N_SHARED_SECRET` is unset or a placeholder.
 
 ---
@@ -45,7 +45,12 @@ Citizens in Tunisian interior and peri-urban municipalities (e.g., **Sbeitla / K
 - **No silent exception swallowing in agent/auth critical paths**: failures are logged with context and produce explicit error/blocked states.
 - **Fail-closed settings**: `DJANGO_DEBUG` defaults to `False`; `DJANGO_SECRET_KEY` and a non-default `POSTGRES_PASSWORD` are required (except explicit `DB_ENGINE=django.db.backends.sqlite3` for local tests); CORS uses the explicit `DJANGO_CORS_ALLOWED_ORIGINS` allowlist (`CORS_ALLOW_ALL_ORIGINS` is always `False`).
 - **External context webhook**: `GET` requires authentication and is scoped to the user's municipality; `POST` requires a configured `N8N_SHARED_SECRET` compared with `hmac.compare_digest`.
-- **Domain models are split by bounded context** under `backend/tunisovereign_core/models/` (`organization.py`, `proposals.py`, `funding.py`, `telemetry.py`) and re-exported from `models/__init__.py`; migrations `0001`–`0013` apply cleanly.
+- **Residency and identity**: registration accepts a write-only `national_id`, stores only a keyed HMAC (`RESIDENCY_ID_HMAC_SECRET`, fail-closed) and rejects duplicates. Accounts start `PENDING` and can vote/contribute only after a same-municipality `REGIONAL_AUDITOR` or `NATIONAL_ADMIN` verifies them (`POST /api/v1/residency/<user_id>/verify/`), with an audit trail.
+- **Visibility policies**: REST lists, receipt verification, SSE, GraphQL user-bound loaders, and WebSocket delivery all use `policies.py`; citizens see only their own executions/receipts, auditors see their municipality, national admins see all. Citizens cannot POST anomaly records (`403`).
+- **On-chain access control and verification**: `TuniSovereignLedger.sol` restricts `anchorSettlement` to `ANCHOR_ROLE` (`DEFAULT_ADMIN_ROLE` manages roles) and rejects duplicate anchors. `ANVIL_PRIVATE_KEY` has no hardcoded default. Commitments use one versioned salted SHA-256 implementation with stored off-chain salt/record and a recomputation verify endpoint.
+- **Infrastructure hardening**: PostgreSQL/Redis ports are internal-only; remaining dev ports bind to `127.0.0.1`; images are pinned; containers run non-root; Streamlit is behind an opt-in compose profile; gRPC requires TLS unless an explicit local-only insecure override is set.
+- **Domain models are split by bounded context** under `backend/tunisovereign_core/models/` (`organization.py`, `proposals.py`, `funding.py`, `telemetry.py`) and re-exported from `models/__init__.py`; migrations `0001`–`0014` apply cleanly.
+- **Design decisions** are recorded in `baladiya-trust/docs/adr/` (residency, commitments, agent flow separation).
 
 ---
 
@@ -83,13 +88,13 @@ docker compose exec backend python backend/manage.py seed_baladiya_demo
 ```
 
 Required secrets in `.env` (the backend refuses to start with missing/placeholder values):
-`DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `N8N_SHARED_SECRET`, `RESIDENCY_NULLIFIER_SECRET`.
-`ANVIL_PRIVATE_KEY` defaults to the public Foundry Anvil local-development key only; never use it on a real network.
+`DJANGO_SECRET_KEY`, `POSTGRES_PASSWORD`, `N8N_SHARED_SECRET`, `RESIDENCY_NULLIFIER_SECRET`, `RESIDENCY_ID_HMAC_SECRET`, `ANVIL_PRIVATE_KEY`.
+`ANVIL_PRIVATE_KEY` has no hardcoded default; for local Anvil development use a local test key and never reuse it on a real network.
 
 ### Verification Commands
 
 ```bash
-# 1. Django unit tests (52 tests: funding, security, agent honesty, ML no-refit, commitments, settings)
+# 1. Django unit tests (funding, security, residency, policies, agent honesty, ML no-refit, commitments, settings, infra)
 docker compose exec backend python backend/manage.py test tunisovereign_core
 
 # 2. FastMCP server test (Resources & Quadratic Funding Tools)
@@ -107,9 +112,9 @@ docker compose exec backend python simulator/baladiya_simulator.py --http-base h
 | Service | Address |
 |---|---|
 | Citizen & Auditor Portal / REST / GraphQL / Admin | `http://localhost:8000/` · `/graphql/` · `/admin/` |
-| Streamlit Command Center | `http://localhost:8501` |
-| n8n Boundary Automation | `http://localhost:5678` |
-| gRPC Telemetry Service | `localhost:50051` |
+| Streamlit Command Center (opt-in `--profile dashboard`, local only) | `http://127.0.0.1:8501` |
+| n8n Boundary Automation | `http://127.0.0.1:5678` |
+| gRPC Telemetry Service (TLS required outside explicit local override) | `localhost:50051` |
 | Foundry Anvil EVM RPC | `http://localhost:8545` (`ChainID 31337`) |
 
 Seeded demo accounts (password: `Baladiya2026!`, local demo data only):

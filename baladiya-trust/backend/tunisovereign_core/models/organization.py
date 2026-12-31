@@ -37,6 +37,11 @@ class StakeholderUser(AbstractUser):
         NATIONAL_ADMIN = "NATIONAL_ADMIN", "Administrateur national"
         AGENT_SERVICE = "AGENT_SERVICE", "Compte agent"
 
+    class ResidencyStatus(models.TextChoices):
+        PENDING = "PENDING", "En attente de vérification"
+        VERIFIED = "VERIFIED", "Résidence vérifiée"
+        REJECTED = "REJECTED", "Résidence refusée"
+
     role = models.CharField(
         max_length=24,
         choices=Role.choices,
@@ -56,6 +61,31 @@ class StakeholderUser(AbstractUser):
     preferred_dialect = models.CharField(
         max_length=16,
         default="ar-TN",
+    )
+
+    # Residency verification workflow (see docs/adr/001-residency.md).
+    # Only the keyed HMAC of the normalised national ID is stored; the raw
+    # national ID is never persisted.  Existing rows migrate as PENDING.
+    residency_status = models.CharField(
+        max_length=16,
+        choices=ResidencyStatus.choices,
+        default=ResidencyStatus.PENDING,
+        db_index=True,
+    )
+    national_id_hmac = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        editable=False,
+    )
+    residency_reviewed_at = models.DateTimeField(null=True, blank=True)
+    residency_reviewed_by = models.ForeignKey(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="residency_reviews_performed",
     )
 
     objects = StakeholderUserManager()
@@ -98,3 +128,29 @@ class BudgetEnvelope(models.Model):
 
     def __str__(self):
         return f"{self.municipality.name} - {self.year}"
+
+
+class ResidencyVerificationAudit(models.Model):
+    """Append-only audit trail for every residency status transition."""
+
+    user = models.ForeignKey(
+        StakeholderUser,
+        on_delete=models.PROTECT,
+        related_name="residency_audits",
+    )
+    actor = models.ForeignKey(
+        StakeholderUser,
+        on_delete=models.PROTECT,
+        related_name="residency_audits_performed",
+    )
+    from_status = models.CharField(max_length=16)
+    to_status = models.CharField(max_length=16)
+    reason = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "-created_at"])]
+
+    def __str__(self):
+        return f"{self.user_id}: {self.from_status} -> {self.to_status}"

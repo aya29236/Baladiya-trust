@@ -94,6 +94,7 @@ class AnomalyAndForecastEvent(models.Model):
 
 class AgentLoopExecution(models.Model):
     class Status(models.TextChoices):
+        ANSWERED = "ANSWERED", "Read-only citizen question answered"
         AWAITING_APPROVAL = "AWAITING_APPROVAL", "Awaiting human approval"
         SETTLED = "SETTLED", "Approved and commitment anchored"
         ANCHOR_FAILED = "ANCHOR_FAILED", "Approved but on-chain anchoring failed"
@@ -101,6 +102,15 @@ class AgentLoopExecution(models.Model):
         BLOCKED = "BLOCKED", "Blocked by policy violation"
 
     thread_id = models.CharField(max_length=64, db_index=True)
+    # Owner of the conversation.  Nullable for legacy/service rows; legacy
+    # rows are hidden from citizens by policies.visible_executions().
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="requested_agent_executions",
+    )
     municipality = models.ForeignKey(
         Municipality,
         on_delete=models.PROTECT,
@@ -160,6 +170,15 @@ class OnChainCommitmentReceipt(models.Model):
     commitment_hash = models.CharField(max_length=66, unique=True)
     nullifier_hash = models.CharField(max_length=66, blank=True)
     public_inputs_json = models.JSONField(default=dict)
+    # Restricted verification material: never returned by public APIs.
+    # The salt and canonical record are required to recompute the commitment.
+    record_version = models.CharField(max_length=16, blank=True, default="v1")
+    record_json = models.JSONField(default=dict, blank=True)
+    salt_hex = models.CharField(max_length=128, blank=True)
+    commitment_scheme = models.CharField(
+        max_length=64,
+        default="SHA-256 salted hash commitment",
+    )
     tx_hash = models.CharField(max_length=66, unique=True)
     contract_address = models.CharField(max_length=42, blank=True)
     block_number = models.PositiveIntegerField(default=0)

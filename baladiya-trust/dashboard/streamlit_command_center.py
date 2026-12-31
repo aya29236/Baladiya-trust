@@ -19,10 +19,8 @@ for p in (str(ROOT), str(ROOT / "backend"), str(ROOT / "protos")):
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django.setup()
 
-from django.core.management import call_command  # noqa: E402
-from agent.langgraph_agent import run_sovereign_agent_loop, transcribe_darja_audio  # noqa: E402
+from agent.langgraph_agent import run_sovereign_agent_loop  # noqa: E402
 from contracts.web3_ledger_client import verify_settlement_on_chain  # noqa: E402
-from simulator.baladiya_simulator import generate_readings  # noqa: E402
 from tunisovereign_core.funding import preview_budget  # noqa: E402
 from tunisovereign_core.ml_anomaly import BaladiyaAnomalyEngine  # noqa: E402
 from tunisovereign_core.models import (  # noqa: E402
@@ -30,7 +28,6 @@ from tunisovereign_core.models import (  # noqa: E402
     AnomalyAndForecastEvent,
     BudgetEnvelope,
     CitizenProposal,
-    Milestone,
     MunicipalTelemetryReading,
     Municipality,
     OnChainCommitmentReceipt,
@@ -40,6 +37,19 @@ st.set_page_config(
     page_title="Baladiya-Trust Command Center (ISG Tunis DS2)",
     layout="wide",
 )
+
+# F3: the dashboard reads the Django ORM directly without per-user auth and is
+# therefore disabled unless an operator explicitly opts in on a local, loopback
+# only deployment (`docker compose --profile dashboard up`).
+if os.environ.get("BALADIYA_ENABLE_LOCAL_DASHBOARD", "").strip().lower() not in {
+    "1", "true", "yes", "on",
+}:
+    st.error(
+        "The Streamlit command center is an unauthenticated local operator tool and "
+        "is disabled by default. Set BALADIYA_ENABLE_LOCAL_DASHBOARD=true and keep it "
+        "bound to 127.0.0.1 to enable it."
+    )
+    st.stop()
 
 st.title("Baladiya-Trust: Participatory Municipal Budgeting & Geo-Verified Public Works")
 st.caption(
@@ -59,11 +69,15 @@ GOVERNORATE_COORDS = {
 
 with st.sidebar:
     st.header("System Controls")
-    if st.button("Seed Baladiya Demo Data"):
-        call_command("seed_baladiya_demo")
-        st.success("Demo municipalities, proposals, votes & milestones seeded!")
+    st.caption(
+        "Local read-only operator view. Demo seeding is intentionally disabled here; "
+        "run `python manage.py seed_baladiya_demo` explicitly from a shell."
+    )
 
-    muni_codes = list(Municipality.objects.values_list("code", flat=True)) or ["sbeitla"]
+    muni_codes = list(Municipality.objects.values_list("code", flat=True))
+    if not muni_codes:
+        st.info("No municipalities found. Run `manage.py seed_baladiya_demo` from a shell.")
+        st.stop()
     selected_muni = st.selectbox("Active Municipality", muni_codes)
     st.markdown("---")
     st.markdown("**Live Endpoints**")
@@ -150,7 +164,7 @@ with tab_map:
         except Exception as exc:
             st.warning(f"QF Preview unavailable: {exc}")
     else:
-        st.info("Click 'Seed Baladiya Demo Data' in the sidebar to populate municipal budgets and proposals.")
+        st.info("No budget envelope found. Run `manage.py seed_baladiya_demo` from a shell to populate demo data.")
 
 with tab_ml:
     st.subheader("IsolationForest + Rolling Z-Score & Progress-Lag Forecasting")
@@ -177,12 +191,17 @@ with tab_ml:
         df_tel["lag_pct"] = df_tel["simulated_disbursed_percent"] - df_tel["observed_progress"]
         metrics = analysis.get("metrics") or {}
     else:
-        st.caption("No gRPC rows in PostgreSQL yet — showing live Baladiya synthetic simulator stream (300 readings).")
-        sim_rows = generate_readings(count=300, milestone_id=1, seed=42)
-        analysis = engine.analyze_readings(sim_rows, site_lat=35.237, site_lon=9.120)
-        df_tel = pd.DataFrame(sim_rows)
-        df_tel["lag_pct"] = df_tel["simulated_disbursed_percent"] - df_tel["observed_progress"]
-        metrics = analysis["metrics"]
+        st.info(
+            "No telemetry rows in PostgreSQL yet. Generate simulated readings explicitly "
+            "with the simulator CLI or gRPC client; the dashboard no longer fabricates data."
+        )
+        df_tel = pd.DataFrame(columns=["observed_progress", "simulated_disbursed_percent", "ground_truth_anomaly"])
+        analysis = {
+            "model_status": "no_data",
+            "ml_model_applied": False,
+            "forecast_lag_next_horizon_pct": 0.0,
+        }
+        metrics = {}
 
     st.caption(
         f"Model status: {analysis.get('model_status', 'unknown')} | "
@@ -219,63 +238,41 @@ with tab_ml:
         st.dataframe(pd.DataFrame(logged_anomalies), use_container_width=True)
 
 with tab_agent:
-    st.subheader("Interactive Tunisian Darja Voice/Text Agent Console (Groq + LangGraph + FastMCP)")
+    st.subheader("Read-only Tunisian Darja Question Console (Groq + LangGraph + FastMCP)")
+    st.caption(
+        "This local console only asks read-only budget questions. Field telemetry must "
+        "come from the authenticated gRPC ingress, and settlement/approval only happens "
+        "through the authenticated REST endpoints."
+    )
     with st.form("baladiya_agent_form"):
         c1, c2 = st.columns(2)
         darja_text = c1.text_input(
-            "Citizen Proposal or Field Alert (Darja / Arabizi / French):",
-            "Nhebou nzidou dhaw fil houma fi Sbeitla, el tri9 dhlama barcha!",
+            "Question (Darja / Arabizi / French):",
+            "Qaddech el mizaneya el baladiya lel daw LED fi Sbeitla?",
         )
         muni_input = c2.selectbox("Municipality Code", muni_codes, index=0)
-        uploaded_audio = st.file_uploader("Optional Tunisian Darja Voice Note (.wav / .mp3 / .m4a)", type=["wav", "mp3", "m4a", "ogg"])
-
-        s1, s2, s3 = st.columns(3)
-        obs_prog = s1.slider("Observed Field Progress (%)", 0.0, 100.0, 28.0)
-        disb_pct = s2.slider("Disbursed Tranche (%)", 0.0, 100.0, 62.0)
-        gps_outlier = s3.checkbox("Simulate GPS Location Outlier (Tunis instead of Kasserine)", value=False)
-        submitted = st.form_submit_button("Run Cyclic LangGraph + Groq + FastMCP + Commitment")
+        submitted = st.form_submit_button("Ask Question")
 
     if submitted:
-        final_text = darja_text
-        if uploaded_audio is not None:
-            try:
-                transcript = transcribe_darja_audio(uploaded_audio.read(), filename=uploaded_audio.name)
-                final_text = f"{darja_text} | [Whisper]: {transcript}"
-                st.info(f"Whisper Darja Transcript: {transcript}")
-            except Exception as exc:
-                st.error(f"Audio transcription failed: {exc}")
-
-        lat, lon = (36.8065, 10.1815) if gps_outlier else (35.237, 9.120)
         muni_obj = Municipality.objects.filter(code=muni_input).first()
-        gov_name = muni_obj.governorate if muni_obj else "Kasserine"
-        first_milestone = Milestone.objects.filter(project__proposal__municipality__code=muni_input).first()
-
+        gov_name = muni_obj.governorate if muni_obj else ""
         res = run_sovereign_agent_loop({
             "thread_id": f"ui-baladiya-{pd.Timestamp.utcnow().strftime('%H%M%S')}",
-            "trigger_source": "Dashboard_Darja_Console",
+            "trigger_source": "Dashboard_Question_Console",
             "citizen_identifier": "dashboard_operator",
             "municipality_code": muni_input,
             "governorate": gov_name,
-            "milestone_id": first_milestone.pk if first_milestone else None,
-            "residency_verified": True,
-            "darja_input": final_text,
-            "telemetry_readings": [{
-                "observed_progress": obs_prog,
-                "simulated_disbursed_percent": disb_pct,
-                "latitude": lat,
-                "longitude": lon,
-                "ground_truth_anomaly": (disb_pct - obs_prog > 20.0) or gps_outlier,
-                "scenario": "LOCATION_OUTLIER" if gps_outlier else ("PROGRESS_LAG" if disb_pct - obs_prog > 20.0 else "NORMAL"),
-            }],
+            "darja_input": darja_text,
+            "residency_verified": False,
+            "persist_to_db": False,
         })
         st.success(res["final_explanation"])
         st.write("**Groq Reasoning:**", res.get("llm_reasoning", ""))
         st.write("**Skills Trace:**", res.get("skills_trace", []))
         st.write("**MCP Tools Invoked:**", res.get("mcp_tools_invoked", []))
-        j1, j2, j3 = st.columns(3)
+        j1, j2 = st.columns(2)
         j1.json(res.get("parsed_intent", {}))
-        j2.json(res.get("anomaly_report", {}).get("latest_reading", {}))
-        j3.json(res.get("commitment_receipt", {}))
+        j2.json(res.get("mcp_allocation", {}))
 
     st.markdown("#### Recent Persisted LangGraph Executions")
     exec_rows = list(

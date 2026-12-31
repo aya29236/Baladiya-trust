@@ -59,6 +59,13 @@ class Command(BaseCommand):
                         governorate=municipality.governorate if municipality else "Tunis",
                         wallet_address=wallet,
                     )
+            # Explicit demo seed: demo citizens are pre-verified so the sample
+            # voting/contribution flows are explorable. Real self-registered
+            # accounts still start as PENDING until an auditor verifies them.
+            if role == StakeholderUser.Role.COOP_MEMBER and \
+                    user.residency_status != StakeholderUser.ResidencyStatus.VERIFIED:
+                user.residency_status = StakeholderUser.ResidencyStatus.VERIFIED
+                user.save(update_fields=["residency_status"])
             return user
 
         admin_user = ensure_user(

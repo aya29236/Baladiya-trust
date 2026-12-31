@@ -1,14 +1,24 @@
-FROM python:3.12-slim
+FROM python:3.12.7-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app:/app/backend:/app/protos
+    PYTHONPATH=/app:/app/backend:/app/protos \
+    HOME=/home/app
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
-    && python -c "import solcx; solcx.install_solc('0.8.20')"
 
-COPY . .
-EXPOSE 8000 8501 50051
-CMD ["streamlit", "run", "dashboard/streamlit_command_center.py", "--server.port=8501", "--server.address=0.0.0.0"]
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --create-home --home-dir /home/app app \
+    && mkdir -p /app /home/app/.solcx \
+    && chown -R app:app /app /home/app
+
+COPY requirements.lock requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.lock
+
+COPY --chown=app:app . .
+
+USER app
+RUN python -c "import solcx; solcx.install_solc('0.8.20')"
+
+EXPOSE 8000 50051
+CMD ["python", "backend/manage.py", "runserver", "0.0.0.0:8000"]

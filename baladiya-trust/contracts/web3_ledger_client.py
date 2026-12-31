@@ -4,15 +4,17 @@ The ledger anchors a salted SHA-256 hash commitment and allocation bounds.
 It is **not** a zero-knowledge verifier: no proof is generated or checked by
 the contract.  It runs against Foundry Anvil (ChainID 31337) or a configured
 EVM RPC.
+
+The commitment hash is computed once by
+``tunisovereign_core.commitments.compute_commitment``; this module never
+invents a second hashing formula.
 """
 
-import hashlib
 import json
 import logging
 import os
 from functools import lru_cache
 from pathlib import Path
-from uuid import uuid4
 
 from solcx import compile_standard, get_installed_solc_versions, install_solc
 from web3 import Web3
@@ -21,25 +23,6 @@ LOGGER = logging.getLogger("baladiya.ledger")
 SOLC_VERSION = "0.8.20"
 CONTRACT_PATH = Path(__file__).resolve().parent / "TuniSovereignLedger.sol"
 DEPLOYED_CACHE_PATH = Path(__file__).resolve().parent / ".deployed_ledger.json"
-DEFAULT_ANVIL_PRIVATE_KEY = (
-    "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
-)
-
-
-def build_salted_commitment(
-    node_code: str,
-    approved_units: float,
-    max_quota: float,
-    salt: str | None = None,
-) -> str:
-    """Compute a salted SHA-256 commitment over allocation bounds."""
-    if approved_units > max_quota or approved_units < 0:
-        raise ValueError(
-            f"Allocation out of bounds: approved_units ({approved_units}) > max_quota ({max_quota})"
-        )
-    effective_salt = salt or f"tunisovereign-commitment-{uuid4().hex[:12]}"
-    witness = f"{node_code}|{approved_units:.2f}|{max_quota:.2f}|{effective_salt}"
-    return "0x" + hashlib.sha256(witness.encode("utf-8")).hexdigest()
 
 
 @lru_cache(maxsize=1)
@@ -96,6 +79,13 @@ def _save_persisted_address(rpc_url: str, address: str) -> None:
         LOGGER.warning("Could not persist ledger address cache: %s", exc)
 
 
+def _required_private_key() -> str:
+    private_key = os.getenv("ANVIL_PRIVATE_KEY", "").strip()
+    if not private_key:
+        raise RuntimeError("ANVIL_PRIVATE_KEY must be provided via the environment.")
+    return private_key
+
+
 def _send_tx(w3: Web3, tx_dict: dict, private_key: str):
     account = w3.eth.account.from_key(private_key)
     tx_dict.setdefault("from", account.address)
@@ -126,35 +116,56 @@ def get_or_deploy_contract(w3: Web3, private_key: str) -> tuple[object, str]:
     factory = w3.eth.contract(abi=abi, bytecode=bytecode)
     deploy_tx = factory.constructor().build_transaction({"gas": 1_500_000})
     receipt = _send_tx(w3, deploy_tx, private_key)
+    if int(receipt.status) != 1 or not receipt.contractAddress:
+        raise RuntimeError("TuniSovereignLedger deployment transaction failed.")
     contract_address = Web3.to_checksum_address(receipt.contractAddress)
     _save_persisted_address(rpc_url, contract_address)
     return w3.eth.contract(address=contract_address, abi=abi), contract_address
 
 
+def _confirmed_receipt(commitment_hash: str, contract_address: str, record, network: str) -> dict:
+    return {
+        "commitment_hash": commitment_hash,
+        "tx_hash": "",
+        "block_number": 0,
+        "contract_address": contract_address,
+        "network": network,
+        "is_verified_on_chain": True,
+        "already_anchored": True,
+        "public_inputs": {
+            "governorate": record[1],
+            "allocated_units": int(record[3]),
+            "max_quota_units": int(record[4]),
+            "allocated_within_cap": int(record[3]) <= int(record[4]),
+        },
+    }
+
+
 def anchor_commitment_on_anvil(
-    node_code: str,
+    commitment_hash: str,
     governorate: str,
     agent_thread_id: str,
     approved_units: float,
     max_quota: float,
-    salt: str | None = None,
 ) -> dict:
-    """Anchor a salted commitment on TuniSovereignLedger.sol via Web3.py.
+    """Anchor an already-computed commitment on TuniSovereignLedger.sol.
 
-    When the RPC node is unreachable, no transaction is fabricated: the
-    returned receipt has an empty ``tx_hash`` and ``is_verified_on_chain`` is
-    False so callers can explicitly report the failure.
+    Idempotent: if the commitment is already stored on-chain, the existing
+    settlement is returned instead of sending a second transaction.  If the
+    RPC node is unreachable or the transaction fails, no receipt is fabricated:
+    ``is_verified_on_chain`` is False and ``tx_hash`` is empty.
     """
-    rpc_url = os.getenv("WEB3_RPC_URL", "http://localhost:8545")
-    private_key = os.getenv("ANVIL_PRIVATE_KEY", DEFAULT_ANVIL_PRIVATE_KEY)
-    commitment_hash = build_salted_commitment(
-        node_code, approved_units, max_quota, salt=salt
-    )
+    if not commitment_hash or len(commitment_hash) != 66 or not commitment_hash.startswith("0x"):
+        raise ValueError("A 32-byte hex commitment_hash is required.")
+    if approved_units < 0 or max_quota < 0 or approved_units > max_quota:
+        raise ValueError("Allocation out of bounds.")
+    private_key = _required_private_key()
     commitment_bytes32 = bytes.fromhex(commitment_hash.removeprefix("0x"))
 
     alloc_int = max(0, int(round(approved_units)))
     quota_int = max(0, int(round(max_quota)))
 
+    rpc_url = os.getenv("WEB3_RPC_URL", "http://localhost:8545")
     w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 5}))
     try:
         connected = w3.is_connected()
@@ -162,8 +173,33 @@ def anchor_commitment_on_anvil(
         LOGGER.warning("EVM RPC connection check failed: %s", exc)
         connected = False
 
-    if connected:
+    public_inputs = {
+        "governorate": governorate,
+        "allocated_units": alloc_int,
+        "max_quota_units": quota_int,
+        "allocated_within_cap": alloc_int <= quota_int,
+    }
+    if not connected:
+        return {
+            "commitment_hash": commitment_hash,
+            "tx_hash": "",
+            "block_number": 0,
+            "contract_address": "",
+            "network": "Offline (EVM RPC unreachable; nothing anchored)",
+            "status": "OFFLINE",
+            "is_verified_on_chain": False,
+            "error": "EVM RPC unreachable",
+            "public_inputs": public_inputs,
+        }
+
+    try:
+        network = f"Foundry-Anvil-Live (ChainID {w3.eth.chain_id})"
         contract, contract_address = get_or_deploy_contract(w3, private_key)
+        # Idempotency: a retried anchoring must not create a second record/tx.
+        existing = contract.functions.settlements(commitment_bytes32).call()
+        if int(existing[5]) > 0:
+            return _confirmed_receipt(commitment_hash, contract_address, existing, network)
+
         fn_call = contract.functions.anchorSettlement(
             commitment_bytes32,
             governorate,
@@ -174,36 +210,30 @@ def anchor_commitment_on_anvil(
         tx = fn_call.build_transaction({"gas": 350_000})
         receipt = _send_tx(w3, tx, private_key)
         tx_hash_hex = "0x" + receipt.transactionHash.hex().removeprefix("0x")
+        confirmed = int(receipt.status) == 1
         return {
             "commitment_hash": commitment_hash,
-            "tx_hash": tx_hash_hex,
-            "block_number": int(receipt.blockNumber),
+            "tx_hash": tx_hash_hex if confirmed else "",
+            "block_number": int(receipt.blockNumber) if confirmed else 0,
             "contract_address": contract_address,
-            "network": f"Foundry-Anvil-Live (ChainID {w3.eth.chain_id})",
-            "is_verified_on_chain": int(receipt.status) == 1,
-            "public_inputs": {
-                "governorate": governorate,
-                "allocated_units": alloc_int,
-                "max_quota_units": quota_int,
-                "allocated_within_cap": alloc_int <= quota_int,
-            },
+            "network": network,
+            "status": "CONFIRMED" if confirmed else "FAILED",
+            "is_verified_on_chain": confirmed,
+            "public_inputs": public_inputs,
         }
-
-    return {
-        "commitment_hash": commitment_hash,
-        "tx_hash": "",
-        "block_number": 0,
-        "contract_address": "",
-        "network": "Offline (EVM RPC unreachable; nothing anchored)",
-        "is_verified_on_chain": False,
-        "error": "EVM RPC unreachable",
-        "public_inputs": {
-            "governorate": governorate,
-            "allocated_units": alloc_int,
-            "max_quota_units": quota_int,
-            "allocated_within_cap": alloc_int <= quota_int,
-        },
-    }
+    except Exception as exc:
+        LOGGER.warning("On-chain anchoring failed for %s: %s", commitment_hash, exc)
+        return {
+            "commitment_hash": commitment_hash,
+            "tx_hash": "",
+            "block_number": 0,
+            "contract_address": "",
+            "network": "Anchoring failed (no confirmed receipt)",
+            "status": "FAILED",
+            "is_verified_on_chain": False,
+            "error": str(exc),
+            "public_inputs": public_inputs,
+        }
 
 
 def verify_settlement_on_chain(
@@ -223,12 +253,15 @@ def verify_settlement_on_chain(
         return {"connected": True, "verified": False, "detail": "No deployed contract address."}
 
     contract = w3.eth.contract(address=Web3.to_checksum_address(addr), abi=abi)
-    key = bytes.fromhex(commitment_hash.removeprefix("0x"))
-    record = contract.functions.settlements(key).call()
+    try:
+        key = bytes.fromhex(commitment_hash.removeprefix("0x"))
+        record = contract.functions.settlements(key).call()
+    except (ValueError, Exception) as exc:  # web3 raises various provider errors
+        return {"connected": True, "verified": False, "detail": str(exc)}
     # AnchoredSettlement tuple: (hash, governorate, agentThreadId, allocatedUnits, maxQuotaUnits, timestamp, verifierAgent)
     return {
         "connected": True,
-        "verified": record[5] > 0,
+        "verified": int(record[5]) > 0,
         "contract_address": addr,
         "governorate": record[1],
         "agent_thread_id": record[2],
@@ -240,8 +273,30 @@ def verify_settlement_on_chain(
 
 
 if __name__ == "__main__":
+    import sys
+
+    ROOT = Path(__file__).resolve().parents[1]
+    if str(ROOT / "backend") not in sys.path:
+        sys.path.insert(0, str(ROOT / "backend"))
+    from tunisovereign_core.commitments import (
+        build_commitment_record,
+        compute_commitment,
+        generate_salt,
+    )
+
+    salt = generate_salt()
+    record = build_commitment_record(
+        nullifier_hash="0x" + "11" * 32,
+        municipality_code="sbeitla",
+        governorate="Kasserine",
+        budget_year=2026,
+        credits_used=0,
+        allocated_amount=3150.0,
+        budget_cap=4200.0,
+        thread_id="baladiya-test-001",
+    )
     res = anchor_commitment_on_anvil(
-        node_code="BALADIYA-SBEITLA-M1",
+        commitment_hash=compute_commitment(record, salt),
         governorate="Kasserine",
         agent_thread_id="baladiya-test-001",
         approved_units=3150.0,

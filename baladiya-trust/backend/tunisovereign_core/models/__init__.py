@@ -9,6 +9,7 @@ from .funding import FundingTranche, MilestoneValidation, ProjectFundingPlan
 from .organization import (
     BudgetEnvelope,
     Municipality,
+    ResidencyVerificationAudit,
     StakeholderUser,
     StakeholderUserManager,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "ProjectFundingPlan",
     "ProposalSimilarityReview",
     "QuadraticVote",
+    "ResidencyVerificationAudit",
     "StakeholderUser",
     "StakeholderUserManager",
     "WorksProject",

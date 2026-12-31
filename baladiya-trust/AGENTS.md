@@ -30,4 +30,6 @@ Load only the relevant `SKILL.md` when executing a specific capability:
 - The agent self-correction loop must never modify telemetry or `anomaly_report` values to make the policy gate pass; it may only reduce/freeze the disbursement action.
 - Never fabricate telemetry readings, confidence scores, or ML anomaly scores when data/model is absent; report `NO_TELEMETRY`, `NULL`, or `ml_model_applied: false` honestly.
 - `IsolationForest` must be fitted explicitly (training/artifact) and never refitted per inference request.
-- Security-critical configuration fails closed: missing `DJANGO_SECRET_KEY`, non-test `POSTGRES_PASSWORD`, `N8N_SHARED_SECRET`, or `RESIDENCY_NULLIFIER_SECRET` must abort/reject rather than silently use weak defaults.
+- Security-critical configuration fails closed: missing `DJANGO_SECRET_KEY`, non-test `POSTGRES_PASSWORD`, `N8N_SHARED_SECRET`, `RESIDENCY_NULLIFIER_SECRET`, or `RESIDENCY_ID_HMAC_SECRET` must abort/reject rather than silently use weak defaults. `ANVIL_PRIVATE_KEY` has no hardcoded default.
+- Visibility and permissions for executions, receipts, anomalies, telemetry, and residency verification live in `policies.py` and are used by every REST, GraphQL, SSE, and WebSocket read path.
+- The Streamlit command center is a local read-only operator tool disabled by default; gRPC requires TLS unless the explicit local-only insecure override is set.

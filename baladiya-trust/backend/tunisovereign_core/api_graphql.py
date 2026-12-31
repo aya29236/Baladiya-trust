@@ -27,6 +27,11 @@ from .models import (
     StakeholderUser,
     WorksProject,
 )
+from .policies import (
+    visible_anomalies,
+    visible_commitment_receipts,
+    visible_executions,
+)
 
 
 @strawberry.type
@@ -193,9 +198,10 @@ def budget_batch(keys):
 
 
 @sync_to_async(thread_sensitive=True)
-def execution_batch(keys):
+def execution_batch(keys, user):
     grouped = defaultdict(list)
-    for row in AgentLoopExecution.objects.filter(municipality_id__in=keys).order_by("-created_at").values(
+    scoped = visible_executions(user).filter(municipality_id__in=keys)
+    for row in scoped.order_by("-created_at").values(
         "pk", "municipality_id", "thread_id", "trigger_source", "status",
         "darja_transcript", "retry_count", "final_recommendation", "confidence_score",
         "human_approved", "human_approver",
@@ -219,17 +225,20 @@ def execution_batch(keys):
 
 
 @sync_to_async(thread_sensitive=True)
-def receipt_batch(keys):
-    rows = OnChainCommitmentReceipt.objects.filter(agent_execution_id__in=keys).values(
+def receipt_batch(keys, user):
+    rows = visible_commitment_receipts(user).filter(
+        agent_execution_id__in=keys
+    ).values(
         "pk", "agent_execution_id", "commitment_hash", "nullifier_hash",
-        "tx_hash", "contract_address", "block_number", "network_name", "is_verified_on_chain",
+        "commitment_scheme", "tx_hash", "contract_address", "block_number",
+        "network_name", "is_verified_on_chain",
     )
     by_exec = {
         row["agent_execution_id"]: CommitmentReceiptNode(
             id=strawberry.ID(str(row["pk"])),
             commitment_hash=row["commitment_hash"],
             nullifier_hash=row["nullifier_hash"],
-            commitment_scheme="SHA-256 salted hash commitment",
+            commitment_scheme=row["commitment_scheme"] or "SHA-256 salted hash commitment",
             is_zero_knowledge_proof=False,
             tx_hash=row["tx_hash"],
             contract_address=row["contract_address"],
@@ -275,9 +284,9 @@ def project_milestone_batch(keys):
 
 
 @sync_to_async(thread_sensitive=True)
-def milestone_anomaly_batch(keys):
+def milestone_anomaly_batch(keys, user):
     grouped = defaultdict(list)
-    for row in AnomalyAndForecastEvent.objects.filter(milestone_id__in=keys).order_by("-detected_at").values(
+    for row in visible_anomalies(user).filter(milestone_id__in=keys).order_by("-detected_at").values(
         "pk", "milestone_id", "anomaly_type", "severity",
         "disbursement_lag_pct", "geo_distance_km", "forecasted_lag_24h", "isolation_forest_score",
     ):
@@ -361,11 +370,7 @@ def fetch_municipalities(user, governorate=None):
 
 @sync_to_async(thread_sensitive=True)
 def fetch_executions(user, first=20):
-    qs = AgentLoopExecution.objects.all().order_by("-created_at")
-    if user.role != StakeholderUser.Role.NATIONAL_ADMIN:
-        if user.municipality_id is None:
-            return []
-        qs = qs.filter(municipality_id=user.municipality_id)
+    qs = visible_executions(user).order_by("-created_at")
     return [
         AgentExecutionNode(
             id=strawberry.ID(str(e.pk)),
@@ -435,17 +440,24 @@ class GraphQLRequest(serializers.Serializer):
 
 
 async def execute_query(user, data):
-    # New loaders for every execution: no cache shared between users.
+    # New user-bound loaders for every execution: no cache shared between users,
+    # and every batch enforces the same visibility policy as REST.
     context = {
         "user": user,
         "authors": DataLoader(load_fn=author_batch),
         "municipalities": DataLoader(load_fn=municipality_batch),
         "municipality_budgets": DataLoader(load_fn=budget_batch),
-        "municipality_executions": DataLoader(load_fn=execution_batch),
-        "execution_receipts": DataLoader(load_fn=receipt_batch),
+        "municipality_executions": DataLoader(
+            load_fn=lambda keys: execution_batch(keys, user)
+        ),
+        "execution_receipts": DataLoader(
+            load_fn=lambda keys: receipt_batch(keys, user)
+        ),
         "proposal_projects": DataLoader(load_fn=proposal_project_batch),
         "project_milestones": DataLoader(load_fn=project_milestone_batch),
-        "milestone_anomalies": DataLoader(load_fn=milestone_anomaly_batch),
+        "milestone_anomalies": DataLoader(
+            load_fn=lambda keys: milestone_anomaly_batch(keys, user)
+        ),
         "proposal_vote_totals": DataLoader(load_fn=proposal_vote_total_batch),
     }
     result = await schema.execute(

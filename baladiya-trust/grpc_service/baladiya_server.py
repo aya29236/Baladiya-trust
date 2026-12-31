@@ -288,13 +288,56 @@ class BaladiyaTelemetryService(rpc.BaladiyaTelemetryServicer):
             close_old_connections()
 
 
-def build_server(bind="127.0.0.1:50051"):
+def _truthy(value: str) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def build_server(
+    bind="127.0.0.1:50051",
+    *,
+    tls_cert_file: str = "",
+    tls_key_file: str = "",
+    allow_insecure_local: bool = False,
+):
+    """Build the gRPC server with TLS unless the explicit local override is set.
+
+    TLS is mandatory by default: provide certificate/key files (or the
+    GRPC_TLS_CERT_FILE / GRPC_TLS_KEY_FILE env vars).  The insecure transport is
+    only used when ``allow_insecure_local`` / ``GRPC_ALLOW_INSECURE_LOCAL=true``
+    is explicitly set AND the bind address is loopback.
+    """
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=8),
         options=[("grpc.max_receive_message_length", 64 * 1024)],
     )
     rpc.add_BaladiyaTelemetryServicer_to_server(BaladiyaTelemetryService(), server)
-    port = server.add_insecure_port(bind)
+
+    cert_file = tls_cert_file or os.environ.get("GRPC_TLS_CERT_FILE", "").strip()
+    key_file = tls_key_file or os.environ.get("GRPC_TLS_KEY_FILE", "").strip()
+    if cert_file or key_file:
+        if not (cert_file and key_file):
+            raise RuntimeError("Both GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE are required for TLS.")
+        with open(cert_file, "rb") as cert_handle:
+            cert_chain = cert_handle.read()
+        with open(key_file, "rb") as key_handle:
+            private_key = key_handle.read()
+        credentials = grpc.ssl_server_credentials([(private_key, cert_chain)])
+        port = server.add_secure_port(bind, credentials)
+    else:
+        host = bind.rsplit(":", 1)[0]
+        explicit = allow_insecure_local or _truthy(os.environ.get("GRPC_ALLOW_INSECURE_LOCAL", ""))
+        if not explicit:
+            raise RuntimeError(
+                "gRPC TLS is required: set GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE "
+                "(or explicitly opt into insecure local mode with GRPC_ALLOW_INSECURE_LOCAL=true)."
+            )
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            LOGGER.warning(
+                "gRPC insecure local override active on non-loopback bind %s; "
+                "restrict the container port to 127.0.0.1 and enable TLS outside local development.",
+                bind,
+            )
+        port = server.add_insecure_port(bind)
     if not port:
         raise RuntimeError("Impossible d'ouvrir le port gRPC.")
     return server, port
@@ -303,9 +346,21 @@ def build_server(bind="127.0.0.1:50051"):
 def main():
     parser = argparse.ArgumentParser(description="Serveur gRPC local Baladiya")
     parser.add_argument("--bind", default=os.environ.get("GRPC_BIND", "127.0.0.1:50051"))
+    parser.add_argument("--tls-cert", default=os.environ.get("GRPC_TLS_CERT_FILE", ""))
+    parser.add_argument("--tls-key", default=os.environ.get("GRPC_TLS_KEY_FILE", ""))
+    parser.add_argument(
+        "--allow-insecure-local",
+        action="store_true",
+        default=_truthy(os.environ.get("GRPC_ALLOW_INSECURE_LOCAL", "")),
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    server, _ = build_server(args.bind)
+    server, _ = build_server(
+        args.bind,
+        tls_cert_file=args.tls_cert,
+        tls_key_file=args.tls_key,
+        allow_insecure_local=args.allow_insecure_local,
+    )
     server.start()
     print(f"Serveur gRPC pret sur {args.bind} - Ctrl+C pour arreter", flush=True)
     try:

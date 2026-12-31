@@ -146,6 +146,13 @@ class Contribution(models.Model):
                 "Sélectionnez un compte ayant le rôle Citoyen."
             )
         elif (
+            self.contributor.residency_status
+            != StakeholderUser.ResidencyStatus.VERIFIED
+        ):
+            errors["contributor"] = (
+                "La résidence du citoyen doit être vérifiée avant contribution."
+            )
+        elif (
             self.contributor.municipality_id
             != self.proposal.municipality_id
         ):
@@ -639,6 +646,11 @@ class QuadraticVote(models.Model):
         ):
             raise ValidationError(
                 "Le votant doit être un citoyen de cette municipalité."
+            )
+
+        if self.voter.residency_status != StakeholderUser.ResidencyStatus.VERIFIED:
+            raise ValidationError(
+                "La résidence du votant doit être vérifiée avant de voter."
             )
 
     def __str__(self):

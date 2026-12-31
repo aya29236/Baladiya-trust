@@ -31,12 +31,14 @@ class BaseSecurityTestCase(TestCase):
             password="x",
             role=StakeholderUser.Role.COOP_MEMBER,
             municipality=self.city_a,
+            residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         self.coop_b = StakeholderUser.objects.create_user(
             username="citizen_b",
             password="x",
             role=StakeholderUser.Role.COOP_MEMBER,
             municipality=self.city_b,
+            residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         self.auditor_a = StakeholderUser.objects.create_user(
             username="auditor_a",

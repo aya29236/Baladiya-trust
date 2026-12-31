@@ -3,7 +3,7 @@
 IMPORTANT: this module does **not** implement a zero-knowledge proof system.
 It computes:
   * a deterministic SHA-256 nullifier per (citizen, municipality, year), and
-  * a salted SHA-256 commitment over the off-chain allocation.
+  * a salted SHA-256 commitment over a versioned canonical record.
 These are hash commitments.  There is no ZK circuit, no Groth16/PLONK proof,
 and no cryptographic range proof.  Any public-facing claim must say
 "salted hash commitment", not "zero-knowledge proof".
@@ -11,9 +11,15 @@ and no cryptographic range proof.  Any public-facing claim must say
 
 import hashlib
 import os
-from uuid import uuid4
 
 from .base_skill import BaseAgentSkill
+from .commitments import (
+    COMMITMENT_SCHEME,
+    COMMITMENT_VERSION,
+    build_commitment_record,
+    compute_commitment,
+    generate_salt,
+)
 
 
 class ResidencyCommitmentSkill(BaseAgentSkill):
@@ -21,11 +27,14 @@ class ResidencyCommitmentSkill(BaseAgentSkill):
 
     The privacy guarantee is limited to hiding the witness (citizen identifier
     and allocation details) behind a hash preimage protected by a secret salt.
+    The salt and canonical record are returned in the internal receipt so the
+    persistence layer can store them off-chain with restricted access; public
+    API serializers must strip them with ``public_commitment_receipt``.
     """
 
     skill_name = "ResidencyCommitmentSkill"
     MAX_QUADRATIC_CREDITS = 100
-    COMMITMENT_SCHEME = "SHA-256 salted hash commitment"
+    COMMITMENT_SCHEME = COMMITMENT_SCHEME
     PROOF_TYPE = "hash_commitment_not_zk_proof"
 
     def compute_residency_nullifier(
@@ -75,6 +84,8 @@ class ResidencyCommitmentSkill(BaseAgentSkill):
             raise ValueError(
                 f"Crédits quadratiques hors limite ({credits_used} > {self.MAX_QUADRATIC_CREDITS})."
             )
+        if budget_cap < 0:
+            raise ValueError("Le plafond budgétaire ne peut pas être négatif.")
         if allocated_amount < 0 or allocated_amount > budget_cap:
             raise ValueError(
                 f"Dépassement du plafond budgétaire ({allocated_amount} > {budget_cap})."
@@ -85,28 +96,38 @@ class ResidencyCommitmentSkill(BaseAgentSkill):
             municipality_code=municipality_code,
             budget_year=budget_year,
         )
-        effective_salt = witness_salt or f"{thread_id}:{uuid4().hex[:8]}"
-        witness = (
-            f"{nullifier}|{municipality_code}|{governorate}|"
-            f"{credits_used}|{allocated_amount:.2f}|{budget_cap:.2f}|{effective_salt}"
+        effective_salt = witness_salt or generate_salt()
+        record = build_commitment_record(
+            nullifier_hash=nullifier,
+            municipality_code=municipality_code,
+            governorate=governorate,
+            budget_year=budget_year,
+            credits_used=credits_used,
+            allocated_amount=allocated_amount,
+            budget_cap=budget_cap,
+            thread_id=thread_id,
         )
-        commitment_hash = "0x" + hashlib.sha256(witness.encode("utf-8")).hexdigest()
+        commitment_hash = compute_commitment(record, effective_salt)
 
         result = {
             "skill": self.skill_name,
             "nullifier_hash": nullifier,
             "commitment_hash": commitment_hash,
             "commitment_scheme": self.COMMITMENT_SCHEME,
+            "record_version": COMMITMENT_VERSION,
             "is_zero_knowledge_proof": False,
             "tx_hash": "",
             "block_number": 0,
             "contract_address": "",
             "network": "Off-Chain-Commitment",
             "is_verified_on_chain": False,
+            # Restricted verification material, stripped from public APIs.
+            "record": record,
+            "verification_salt": effective_salt,
             "public_inputs": {
-                "municipality_code": municipality_code,
-                "governorate": governorate,
-                "budget_year": int(budget_year),
+                "municipality_code": record["municipality_code"],
+                "governorate": record["governorate"],
+                "budget_year": record["budget_year"],
                 "allocated_units": int(round(allocated_amount)),
                 "max_quota_units": int(round(budget_cap)),
                 "allocated_within_cap": allocated_amount <= budget_cap,
@@ -122,15 +143,15 @@ class ResidencyCommitmentSkill(BaseAgentSkill):
             from contracts.web3_ledger_client import anchor_commitment_on_anvil
 
             chain_receipt = anchor_commitment_on_anvil(
-                node_code=f"BALADIYA-{municipality_code.upper()}",
+                commitment_hash=commitment_hash,
                 governorate=governorate,
                 agent_thread_id=thread_id,
                 approved_units=allocated_amount,
                 max_quota=max(0.0, budget_cap),
-                salt=effective_salt,
             )
+            if chain_receipt.get("commitment_hash") != commitment_hash:
+                raise RuntimeError("Anchoring client returned a different commitment hash.")
             result.update({
-                "commitment_hash": chain_receipt["commitment_hash"],
                 "tx_hash": chain_receipt.get("tx_hash", ""),
                 "block_number": chain_receipt.get("block_number", 0),
                 "contract_address": chain_receipt.get("contract_address", ""),

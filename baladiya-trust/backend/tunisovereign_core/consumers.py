@@ -78,6 +78,12 @@ class BaladiyaStreamConsumer(AsyncJsonWebsocketConsumer):
     def _can_receive(self, payload: dict) -> bool:
         if self.user.role == StakeholderUser.Role.NATIONAL_ADMIN:
             return True
+        # Citizen-owned execution events are only delivered to their owner,
+        # matching policies.visible_executions().
+        payload_owner = payload.get("requested_by_id")
+        if self.user.role == StakeholderUser.Role.COOP_MEMBER and payload_owner is not None:
+            if int(payload_owner) != int(self.user.pk):
+                return False
         event_muni = payload.get("municipality_code")
         if event_muni and self.municipality_code:
             return str(event_muni).lower() == str(self.municipality_code).lower()

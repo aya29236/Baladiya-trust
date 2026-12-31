@@ -1,0 +1,42 @@
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+pythonpath = ["backend", "."]
+testpaths = ["backend/tunisovereign_core"]
+python_files = ["test_*.py"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = [
+  "**/migrations/**",
+  "**/__pycache__/**",
+  ".venv",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = [
+  "E501",  # long lines handled by formatter/review
+  "B008",  # DRF/typer-style default calls
+  "UP038",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tunisovereign_core/migrations/*" = ["ALL"]
+"dashboard/streamlit_command_center.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "backend"
+ignore_missing_imports = true
+check_untyped_defs = false
+warn_unused_ignores = true
+exclude = "(migrations|__pycache__|dashboard|simulator)"
+
+[tool.bandit]
+exclude_dirs = ["tests", "migrations", ".venv"]
+skips = ["B101"]
+
+[tool.pip-audit]
+strict = true
