@@ -339,6 +339,22 @@ class ResidencyWorkflowTests(TestCase):
             "national_id": national_id,
         }, format="json")
 
+    def test_national_id_field_warns_to_use_fake_demo_number(self):
+        from .registration import CitizenRegistrationSerializer
+
+        field = CitizenRegistrationSerializer().fields["national_id"]
+        self.assertEqual(field.label, "National ID")
+        self.assertEqual(
+            field.help_text,
+            "Demo: enter a fake number, never your real ID",
+        )
+        metadata = APIClient().options(reverse("register"))
+        self.assertEqual(metadata.status_code, 200)
+        self.assertEqual(
+            metadata.data["actions"]["POST"]["national_id"]["help_text"],
+            "Demo: enter a fake number, never your real ID",
+        )
+
     def test_registration_is_pending_and_does_not_store_raw_national_id(self):
         response = self._register("new_citizen", "12 345 678")
         self.assertEqual(response.status_code, 201, msg=response.content)

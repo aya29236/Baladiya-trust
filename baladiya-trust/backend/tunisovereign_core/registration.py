@@ -22,6 +22,8 @@ class CitizenRegistrationSerializer(serializers.ModelSerializer):
         required=True,
         max_length=32,
         trim_whitespace=True,
+        label="National ID",
+        help_text="Demo: enter a fake number, never your real ID",
     )
 
     municipality = serializers.PrimaryKeyRelatedField(
