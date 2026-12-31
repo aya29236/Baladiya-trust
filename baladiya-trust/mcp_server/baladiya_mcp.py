@@ -14,7 +14,6 @@ django.setup()
 from asgiref.sync import sync_to_async
 from django.core.serializers.json import DjangoJSONEncoder
 from mcp.server.fastmcp import FastMCP
-
 from tunisovereign_core.funding import preview_budget
 from tunisovereign_core.models import BudgetEnvelope, CitizenProposal
 

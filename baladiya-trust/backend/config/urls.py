@@ -20,22 +20,20 @@ from django.contrib import admin
 from django.urls import include, path
 from django.views.generic import TemplateView
 from django.views.static import serve as static_serve
-from tunisovereign_core.api_proposal_clustering import SimilarProposalsView
-from tunisovereign_core.api_proposal_reviews import proposal_similarity_review
-
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView
-from tunisovereign_core.registration import CitizenRegistrationView 
-from tunisovereign_core.api_rest import CitizenProposalViewSet
-from tunisovereign_core.api_milestones import validate_milestone
-from tunisovereign_core.api_inspections import InspectionViewSet
-from tunisovereign_core.api_graphql import graphql_api
-from tunisovereign_core.api_voting import proposal_vote
+from tunisovereign_core.api_cost_estimation import estimate_proposal_cost
 from tunisovereign_core.api_funding_tranches import (
     project_funding,
     release_tranche,
 )
-from tunisovereign_core.api_cost_estimation import estimate_proposal_cost
+from tunisovereign_core.api_graphql import graphql_api
+from tunisovereign_core.api_inspections import InspectionViewSet
+from tunisovereign_core.api_milestones import validate_milestone
+from tunisovereign_core.api_proposal_clustering import SimilarProposalsView
+from tunisovereign_core.api_proposal_reviews import proposal_similarity_review
+from tunisovereign_core.api_residency import residency_verify_endpoint
+from tunisovereign_core.api_rest import CitizenProposalViewSet
 from tunisovereign_core.api_reviews import InspectionReviewView
 from tunisovereign_core.api_v1_extra import (
     agent_execution_decision_endpoint,
@@ -48,12 +46,12 @@ from tunisovereign_core.api_v1_extra import (
     sse_events_stream,
     telemetry_list_endpoint,
 )
-from tunisovereign_core.api_residency import residency_verify_endpoint
+from tunisovereign_core.api_voting import proposal_vote
 from tunisovereign_core.auth_api import (
     BaladiyaLoginView,
     current_user,
 )
-
+from tunisovereign_core.registration import CitizenRegistrationView
 
 router = DefaultRouter()
 router.register(

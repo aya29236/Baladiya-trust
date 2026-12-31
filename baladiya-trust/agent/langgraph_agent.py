@@ -12,14 +12,14 @@ Integrates:
 - Real Web3.py + Foundry Anvil salted-commitment anchoring + Django ORM persistence
 """
 
-from contextlib import contextmanager
-from decimal import Decimal
 import json
 import logging
 import os
-from pathlib import Path
 import sys
-from typing import Any, List, Literal, TypedDict
+from contextlib import contextmanager
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Literal, TypedDict
 
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
@@ -37,7 +37,6 @@ for extra_path in (str(ROOT), str(ROOT / "backend")):
     if extra_path not in sys.path:
         sys.path.insert(0, extra_path)
 
-from tunisovereign_core.funding_skill import QuadraticFundingMathSkill  # noqa: E402
 from tunisovereign_core.ml_anomaly import (  # noqa: E402
     CRITICAL_GEO_DRIFT_KM,
     CRITICAL_LAG_THRESHOLD_PCT,
@@ -106,8 +105,8 @@ class BaladiyaAgentState(TypedDict, total=False):
     approved_amount_tnd: float
     budget_cap_tnd: float
     commitment_receipt: dict
-    skills_trace: List[str]
-    mcp_tools_invoked: List[str]
+    skills_trace: list[str]
+    mcp_tools_invoked: list[str]
     llm_reasoning: str
     final_explanation: str
     persist_to_db: bool
@@ -750,7 +749,6 @@ def _persist_execution_and_notify(state: BaladiyaAgentState, final_reasoning: st
             django.setup()
 
         from django.utils import timezone
-
         from tunisovereign_core.models import (
             AgentLoopExecution,
             AnomalyAndForecastEvent,

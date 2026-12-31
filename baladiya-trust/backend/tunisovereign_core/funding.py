@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_DOWN, localcontext
+from decimal import ROUND_DOWN, Decimal, localcontext
 
 from .funding_skill import MILLI, QuadraticFundingMathSkill
 from .models import BudgetEnvelope, CitizenProposal

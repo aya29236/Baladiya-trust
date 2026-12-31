@@ -1,16 +1,16 @@
 """Local gRPC ingestion & urgent audit of simulated municipal telemetry, protected by JWT."""
 
 import argparse
-from concurrent import futures
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import json
 import logging
 import math
 import os
-from pathlib import Path
 import sys
+from concurrent import futures
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,15 +23,13 @@ import django
 
 django.setup()
 
-import grpc
 import baladiya_pb2 as pb
 import baladiya_pb2_grpc as rpc
+import grpc
 from django.db import DatabaseError, close_old_connections
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
-
-from agent.langgraph_agent import run_sovereign_agent_loop
 from tunisovereign_core.ml_anomaly import BaladiyaAnomalyEngine
 from tunisovereign_core.models import (
     AnomalyAndForecastEvent,
@@ -40,6 +38,8 @@ from tunisovereign_core.models import (
     StakeholderUser,
 )
 from tunisovereign_core.realtime import broadcast_live_event, notify_n8n_boundary
+
+from agent.langgraph_agent import run_sovereign_agent_loop
 
 LOGGER = logging.getLogger("baladiya.grpc")
 SCENARIOS = {"NORMAL", "PROGRESS_LAG", "LOCATION_OUTLIER"}
@@ -68,8 +68,8 @@ def normalized_reading(message, user, context):
         observed_at = datetime.fromisoformat(message.observed_at.replace("Z", "+00:00"))
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("Date sans fuseau horaire")
-        observed_at = observed_at.astimezone(timezone.utc)
-        if observed_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        observed_at = observed_at.astimezone(UTC)
+        if observed_at > datetime.now(UTC) + timedelta(minutes=5):
             raise ValueError("Date future")
     except (ValueError, TypeError, OverflowError):
         context.abort(grpc.StatusCode.INVALID_ARGUMENT, "UUID ou date ISO 8601 avec fuseau invalide.")

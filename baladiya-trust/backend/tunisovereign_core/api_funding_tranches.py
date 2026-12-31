@@ -1,9 +1,8 @@
-from decimal import Decimal, ROUND_DOWN
+from decimal import ROUND_DOWN, Decimal
 
 from django.db import transaction
 from django.db.models import Sum
 from django.shortcuts import get_object_or_404
-
 from rest_framework import permissions
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -11,11 +10,16 @@ from rest_framework.response import Response
 
 from .funding import preview_budget
 from .models import (
-    BudgetEnvelope, CitizenProposal, FundingTranche, InspectionReview,
-    Milestone, MilestoneValidation, ProjectFundingPlan,
-    StakeholderUser, WorksProject,
+    BudgetEnvelope,
+    CitizenProposal,
+    FundingTranche,
+    InspectionReview,
+    Milestone,
+    MilestoneValidation,
+    ProjectFundingPlan,
+    StakeholderUser,
+    WorksProject,
 )
-
 
 ZERO = Decimal("0.000")
 
@@ -98,7 +102,7 @@ def project_funding(request, pk):
         schedule = milestone_schedule(project)
         progress = [Decimal(row["progress"]) for row in schedule]
         if not progress or progress[-1] != 100 or any(
-            current <= previous for previous, current in zip([Decimal(0)] + progress[:-1], progress)
+            current <= previous for previous, current in zip([Decimal(0)] + progress[:-1], progress, strict=True)
         ):
             raise ValidationError("Prévoyez des jalons strictement croissants, terminant à 100 %.")
         try:

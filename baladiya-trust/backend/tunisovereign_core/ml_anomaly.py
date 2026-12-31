@@ -18,8 +18,8 @@ from __future__ import annotations
 import logging
 import math
 import os
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 import pandas as pd
@@ -112,7 +112,7 @@ class BaladiyaAnomalyEngine:
         )
         frame["geo_distance_km"] = [
             haversine_km(ref_lat, ref_lon, lat, lon)
-            for lat, lon in zip(frame["latitude"], frame["longitude"])
+            for lat, lon in zip(frame["latitude"], frame["longitude"], strict=True)
         ]
         return frame
 
@@ -122,7 +122,7 @@ class BaladiyaAnomalyEngine:
         site_lat: float | None = None,
         site_lon: float | None = None,
         contamination: float | None = None,
-    ) -> "BaladiyaAnomalyEngine":
+    ) -> BaladiyaAnomalyEngine:
         """Fit the IsolationForest on a training baseline (explicit call only)."""
         frame = self.build_feature_frame(readings, site_lat=site_lat, site_lon=site_lon)
         features = frame[FEATURE_COLUMNS].to_numpy()
@@ -153,7 +153,7 @@ class BaladiyaAnomalyEngine:
             target,
         )
 
-    def load(self, path: str | Path) -> "BaladiyaAnomalyEngine":
+    def load(self, path: str | Path) -> BaladiyaAnomalyEngine:
         import joblib
 
         payload = joblib.load(Path(path))

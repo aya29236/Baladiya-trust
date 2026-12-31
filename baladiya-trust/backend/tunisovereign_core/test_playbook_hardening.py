@@ -1,11 +1,11 @@
 """Regression tests for the engineering playbook findings F1–F13."""
 
-from decimal import Decimal
 import json
 import os
-from pathlib import Path
 import sys
-from unittest.mock import MagicMock, patch
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.test import SimpleTestCase, TestCase
@@ -26,13 +26,11 @@ from .models import (
     BudgetEnvelope,
     CitizenProposal,
     Contribution,
-    Milestone,
     Municipality,
     OnChainCommitmentReceipt,
     QuadraticVote,
     ResidencyVerificationAudit,
     StakeholderUser,
-    WorksProject,
 )
 from .residency import hash_national_id, normalise_national_id
 
@@ -118,7 +116,7 @@ class CandidateProposalAndFlowTests(TestCase):
         self.city = Municipality.objects.create(name="Sbeitla", governorate="Kasserine", code="sbeitla")
         self.other_city = Municipality.objects.create(name="Gafsa", governorate="Gafsa", code="gafsa")
         self.citizen = StakeholderUser.objects.create_user(
-            username="flow_citizen", password="x", role=StakeholderUser.Role.COOP_MEMBER,
+            username="flow_citizen", password="x", role=StakeholderUser.Role.COOP_MEMBER,  # nosec B106 # dummy password for test user
             municipality=self.city, residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         self.proposal = CitizenProposal.objects.create(
@@ -172,23 +170,23 @@ class PolicyIsolationTests(TestCase):
         self.city_a = Municipality.objects.create(name="Sbeitla", governorate="Kasserine", code="sbeitla")
         self.city_b = Municipality.objects.create(name="Gafsa", governorate="Gafsa", code="gafsa")
         self.citizen_a = StakeholderUser.objects.create_user(
-            username="p_citizen_a", password="x", role=StakeholderUser.Role.COOP_MEMBER,
+            username="p_citizen_a", password="x", role=StakeholderUser.Role.COOP_MEMBER,  # nosec B106 # dummy password for test user
             municipality=self.city_a, residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         self.citizen_b = StakeholderUser.objects.create_user(
-            username="p_citizen_b", password="x", role=StakeholderUser.Role.COOP_MEMBER,
+            username="p_citizen_b", password="x", role=StakeholderUser.Role.COOP_MEMBER,  # nosec B106 # dummy password for test user
             municipality=self.city_b, residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         self.auditor_a = StakeholderUser.objects.create_user(
-            username="p_auditor_a", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,
+            username="p_auditor_a", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,  # nosec B106 # dummy password for test user
             municipality=self.city_a,
         )
         self.auditor_b = StakeholderUser.objects.create_user(
-            username="p_auditor_b", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,
+            username="p_auditor_b", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,  # nosec B106 # dummy password for test user
             municipality=self.city_b,
         )
         self.admin = StakeholderUser.objects.create_user(
-            username="p_admin", password="x", role=StakeholderUser.Role.NATIONAL_ADMIN,
+            username="p_admin", password="x", role=StakeholderUser.Role.NATIONAL_ADMIN,  # nosec B106 # dummy password for test user
             municipality=self.city_a,
         )
         self.exec_a = AgentLoopExecution.objects.create(
@@ -261,8 +259,9 @@ class PolicyIsolationTests(TestCase):
         self.assertIn('"id": ' + str(self.anomaly_a.pk), body)
 
     def test_graphql_executions_and_receipts_scoped_per_user(self):
-        from .api_graphql import execute_query
         from asgiref.sync import async_to_sync
+
+        from .api_graphql import execute_query
         query = """
         query {
           agentExecutions { threadId commitmentReceipt { id txHash } }
@@ -317,15 +316,15 @@ class ResidencyWorkflowTests(TestCase):
         self.city_a = Municipality.objects.create(name="Sbeitla", governorate="Kasserine", code="sbeitla")
         self.city_b = Municipality.objects.create(name="Gafsa", governorate="Gafsa", code="gafsa")
         self.auditor_a = StakeholderUser.objects.create_user(
-            username="res_auditor_a", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,
+            username="res_auditor_a", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,  # nosec B106 # dummy password for test user
             municipality=self.city_a,
         )
         self.auditor_b = StakeholderUser.objects.create_user(
-            username="res_auditor_b", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,
+            username="res_auditor_b", password="x", role=StakeholderUser.Role.REGIONAL_AUDITOR,  # nosec B106 # dummy password for test user
             municipality=self.city_b,
         )
         self.env = patch.dict(os.environ, {
-            "RESIDENCY_ID_HMAC_SECRET": "unit-test-identity-hmac-0123456789abcdef",
+            "RESIDENCY_ID_HMAC_SECRET": "unit-test-identity-hmac-0123456789abcdef",  # nosec B105 # dummy test-only HMAC secret
         }, clear=False)
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -335,7 +334,7 @@ class ResidencyWorkflowTests(TestCase):
         return client.post(reverse("register"), {
             "username": username,
             "email": f"{username}@example.tn",
-            "password": "V3ryStrongPass!2026",
+            "password": "V3ryStrongPass!2026",  # nosec B105 # dummy test-only password
             "municipality": self.city_a.pk,
             "national_id": national_id,
         }, format="json")
@@ -362,7 +361,7 @@ class ResidencyWorkflowTests(TestCase):
             normalise_national_id("abc")
 
     def test_registration_fails_closed_without_hmac_secret(self):
-        with patch.dict(os.environ, {"RESIDENCY_ID_HMAC_SECRET": ""}, clear=False):
+        with patch.dict(os.environ, {"RESIDENCY_ID_HMAC_SECRET": ""}, clear=False):  # nosec B105 # intentionally empty test env value
             response = self._register("no_secret", "11112222")
         self.assertEqual(response.status_code, 400)
 
@@ -480,7 +479,7 @@ class CommitmentIntegrityTests(TestCase):
     def test_skill_returns_stored_salt_and_record_and_honest_flags(self):
         from .residency_commitment_skill import ResidencyCommitmentSkill
 
-        with patch.dict(os.environ, {"RESIDENCY_NULLIFIER_SECRET": "unit-nullifier-secret-0123456789"}):
+        with patch.dict(os.environ, {"RESIDENCY_NULLIFIER_SECRET": "unit-nullifier-secret-0123456789"}):  # nosec B105 # dummy test-only nullifier secret
             receipt = ResidencyCommitmentSkill().execute(
                 citizen_identifier="secret-cin",
                 municipality_code="sbeitla",
@@ -500,7 +499,7 @@ class CommitmentIntegrityTests(TestCase):
     def test_receipt_verify_endpoint_recomputes_and_detects_tampering(self):
         city = Municipality.objects.create(name="Sbeitla", governorate="Kasserine", code="sbeitla")
         user = StakeholderUser.objects.create_user(
-            username="verify_owner", password="x", role=StakeholderUser.Role.COOP_MEMBER,
+            username="verify_owner", password="x", role=StakeholderUser.Role.COOP_MEMBER,  # nosec B106 # dummy password for test user
             municipality=city, residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         execution = AgentLoopExecution.objects.create(
@@ -549,7 +548,7 @@ class AudioUploadValidationTests(TestCase):
     def setUp(self):
         self.city = Municipality.objects.create(name="Sbeitla", governorate="Kasserine", code="sbeitla")
         self.citizen = StakeholderUser.objects.create_user(
-            username="audio_user", password="x", role=StakeholderUser.Role.COOP_MEMBER,
+            username="audio_user", password="x", role=StakeholderUser.Role.COOP_MEMBER,  # nosec B106 # dummy password for test user
             municipality=self.city, residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
 

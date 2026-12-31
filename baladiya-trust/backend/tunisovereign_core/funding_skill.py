@@ -1,8 +1,6 @@
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
-
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 
 from .base_skill import BaseAgentSkill
-
 
 MILLI = Decimal("0.001")
 
@@ -16,8 +14,8 @@ class QuadraticFundingMathSkill(BaseAgentSkill):
                 Decimal(str(value))
                 for value in contributions_by_user.values()
             ]
-        except (AttributeError, InvalidOperation, TypeError, ValueError):
-            raise ValueError("Fournissez un montant valide par compte.")
+        except (AttributeError, InvalidOperation, TypeError, ValueError) as error:
+            raise ValueError("Fournissez un montant valide par compte.") from error
 
         if any(not amount.is_finite() or amount <= 0 for amount in amounts):
             raise ValueError("Les contributions doivent être positives.")
@@ -48,8 +46,8 @@ class QuadraticFundingMathSkill(BaseAgentSkill):
 
                 direct = direct.quantize(MILLI)
 
-            except InvalidOperation:
-                raise ValueError("Montant trop grand pour le calcul.")
+            except InvalidOperation as error:
+                raise ValueError("Montant trop grand pour le calcul.") from error
 
         return {
             "contributors_count": len(amounts),

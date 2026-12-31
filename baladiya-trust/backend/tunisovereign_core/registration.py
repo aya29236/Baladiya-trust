@@ -1,7 +1,6 @@
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-
 from rest_framework import generics, permissions, serializers
 
 from .models import Municipality, StakeholderUser
@@ -64,7 +63,7 @@ class CitizenRegistrationSerializer(serializers.ModelSerializer):
         except DjangoValidationError as error:
             raise serializers.ValidationError({
                 "password": error.messages,
-            })
+            }) from error
 
         try:
             identity_hmac = hash_national_id(attrs["national_id"])

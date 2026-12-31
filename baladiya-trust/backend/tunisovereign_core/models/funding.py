@@ -1,8 +1,8 @@
 from django.conf import settings
 from django.db import models
 
-from .proposals import Milestone, WorksProject
 from .organization import BudgetEnvelope
+from .proposals import Milestone, WorksProject
 
 
 class MilestoneValidation(models.Model):

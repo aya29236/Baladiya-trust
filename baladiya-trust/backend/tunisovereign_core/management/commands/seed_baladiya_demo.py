@@ -1,10 +1,9 @@
 """Seed realistic Baladiya-Trust Tunisian municipalities, users, proposals, QF votes, and milestones."""
 
-from decimal import Decimal
 import os
+from decimal import Decimal
 
 from django.core.management.base import BaseCommand
-
 from tunisovereign_core.models import (
     BudgetEnvelope,
     CitizenProposal,

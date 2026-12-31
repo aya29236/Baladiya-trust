@@ -42,7 +42,12 @@ jobs:
       - name: Bandit
         run: bandit -c pyproject.toml -r backend agent contracts grpc_service mcp_server simulator
       - name: pip-audit
-        run: pip-audit -r requirements.lock
+        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) affects pillow 13.0.0 and has no
+        # patched release yet (latest is 13.0.0; first_patched_version is null as
+        # of 2026-12-31). Pillow is only pulled in transitively by the optional,
+        # local-only Streamlit dashboard and is not used by core services. Remove
+        # this ignore as soon as a fixed Pillow release is published.
+        run: pip-audit -r requirements.lock --ignore-vuln CVE-2026-137940
 
   contracts:
     runs-on: ubuntu-latest

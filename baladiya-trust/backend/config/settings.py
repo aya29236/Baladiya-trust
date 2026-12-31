@@ -11,8 +11,8 @@ Security defaults are fail-closed:
     ``django.db.backends.sqlite3`` (local development and unit tests).
 """
 
-from pathlib import Path
 import os
+from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv

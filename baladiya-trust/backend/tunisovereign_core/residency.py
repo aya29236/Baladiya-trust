@@ -53,7 +53,7 @@ def hash_national_id(raw: str, secret: str | None = None) -> str:
     normalised = normalise_national_id(raw)
     return hmac.new(
         key.encode("utf-8"),
-        f"BALADIYA-CIN|{normalised}".encode("utf-8"),
+        f"BALADIYA-CIN|{normalised}".encode(),
         hashlib.sha256,
     ).hexdigest()
 

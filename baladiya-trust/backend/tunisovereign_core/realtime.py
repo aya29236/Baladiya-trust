@@ -3,8 +3,8 @@
 import logging
 import os
 
-from asgiref.sync import async_to_sync
 import requests
+from asgiref.sync import async_to_sync
 
 LOGGER = logging.getLogger("baladiya.realtime")
 BALADIYA_STREAM_GROUP = "baladiya_live"

@@ -5,8 +5,7 @@ from django.test import SimpleTestCase
 
 from .residency_commitment_skill import ResidencyCommitmentSkill
 
-
-TEST_SECRET = "unit-test-nullifier-secret-0123456789"
+TEST_SECRET = "unit-test-nullifier-secret-0123456789"  # nosec B105 # dummy test-only nullifier secret
 
 
 class ResidencyCommitmentSkillTests(SimpleTestCase):
@@ -60,7 +59,7 @@ class ResidencyCommitmentSkillTests(SimpleTestCase):
         self.assertNotEqual(n1, n5)
 
     def test_missing_signing_secret_fails_closed(self):
-        with patch.dict(os.environ, {"RESIDENCY_NULLIFIER_SECRET": ""}, clear=False):
+        with patch.dict(os.environ, {"RESIDENCY_NULLIFIER_SECRET": ""}, clear=False):  # nosec B105 # intentionally empty test env value
             with self.assertRaises(RuntimeError):
                 self.skill.compute_residency_nullifier("user-42", "sbeitla", 2026)
 

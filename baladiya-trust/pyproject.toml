@@ -19,12 +19,17 @@ select = ["E", "F", "I", "B", "UP"]
 ignore = [
   "E501",  # long lines handled by formatter/review
   "B008",  # DRF/typer-style default calls
-  "UP038",
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "backend/tunisovereign_core/migrations/*" = ["ALL"]
+# E402 is required in files that configure sys.path / DJANGO_SETTINGS_MODULE and
+# call django.setup() before importing Django-dependent modules.
 "dashboard/streamlit_command_center.py" = ["E402"]
+"grpc_service/baladiya_server.py" = ["E402"]
+"mcp_server/baladiya_mcp.py" = ["E402"]
+# E402 is required here: sys.path must include generated protobufs before import.
+"simulator/baladiya_simulator.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.12"

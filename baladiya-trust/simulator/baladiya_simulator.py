@@ -1,30 +1,31 @@
 """Seeded synthetic readings -> authenticated client-streaming gRPC -> Django."""
 
 import argparse
-from datetime import datetime, timedelta, timezone
 import getpass
 import json
-from pathlib import Path
 import random
 import sys
 import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "protos"))
 
-import grpc
 import baladiya_pb2 as pb
 import baladiya_pb2_grpc as rpc
+import grpc
 
 
 def generate_readings(count=300, milestone_id=1, seed=42):
     if not 2 <= count <= 10000 or milestone_id < 1:
         raise ValueError("Choisissez 2 a 10000 lectures et un jalon positif.")
-    rng = random.Random(seed)
-    start = datetime.now(timezone.utc) - timedelta(minutes=5 * (count - 1))
+    rng = random.Random(seed)  # nosec B311 # seeded PRNG only generates synthetic demo telemetry
+    start = datetime.now(UTC) - timedelta(minutes=5 * (count - 1))
     rows = []
     for index in range(count):
         progress = max(0, min(100, 10 + 60 * index / (count - 1) + rng.gauss(0, 1.2)))
@@ -75,12 +76,16 @@ def load_or_create_dataset(path, count, milestone_id, seed):
 
 
 def fetch_token(http_base, username, password):
+    endpoint = http_base.rstrip("/") + "/api/auth/login/"
+    parsed = urlparse(endpoint)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("http_base doit etre une URL http(s) valide.")
     body = json.dumps({"username": username, "password": password}).encode("utf-8")
     request = Request(
-        http_base.rstrip("/") + "/api/auth/login/",
+        endpoint,
         data=body, headers={"Content-Type": "application/json"}, method="POST",
     )
-    with urlopen(request, timeout=15) as response:
+    with urlopen(request, timeout=15) as response:  # nosec B310 # scheme restricted to http/https above
         result = json.load(response)
     return result["access"]
 

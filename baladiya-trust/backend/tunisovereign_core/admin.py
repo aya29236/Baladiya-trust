@@ -1,18 +1,19 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
-from .models import BudgetEnvelope
-from .models import Contribution
-from .models import WorksProject, Milestone
-from .models import InspectionReport
 
 from .models import (
     AgentLoopExecution,
     AnomalyAndForecastEvent,
+    BudgetEnvelope,
+    CitizenProposal,
+    Contribution,
     ExternalContextEvent,
+    InspectionReport,
+    Milestone,
     Municipality,
     OnChainCommitmentReceipt,
     StakeholderUser,
-    CitizenProposal,
+    WorksProject,
 )
 
 

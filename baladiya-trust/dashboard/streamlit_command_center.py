@@ -1,9 +1,8 @@
 """Baladiya-Trust Programmatic Command Center (Streamlit + Plotly + Django + LangGraph + Web3)."""
 
-import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import django
 import pandas as pd
@@ -19,8 +18,6 @@ for p in (str(ROOT), str(ROOT / "backend"), str(ROOT / "protos")):
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django.setup()
 
-from agent.langgraph_agent import run_sovereign_agent_loop  # noqa: E402
-from contracts.web3_ledger_client import verify_settlement_on_chain  # noqa: E402
 from tunisovereign_core.funding import preview_budget  # noqa: E402
 from tunisovereign_core.ml_anomaly import BaladiyaAnomalyEngine  # noqa: E402
 from tunisovereign_core.models import (  # noqa: E402
@@ -28,10 +25,13 @@ from tunisovereign_core.models import (  # noqa: E402
     AnomalyAndForecastEvent,
     BudgetEnvelope,
     CitizenProposal,
-    MunicipalTelemetryReading,
     Municipality,
+    MunicipalTelemetryReading,
     OnChainCommitmentReceipt,
 )
+
+from agent.langgraph_agent import run_sovereign_agent_loop  # noqa: E402
+from contracts.web3_ledger_client import verify_settlement_on_chain  # noqa: E402
 
 st.set_page_config(
     page_title="Baladiya-Trust Command Center (ISG Tunis DS2)",

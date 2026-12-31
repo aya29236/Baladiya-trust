@@ -128,7 +128,7 @@ class DarjaProposalClustererSkill(BaseAgentSkill):
             vectors[1:],
         ).ravel()
 
-        for candidate, score in zip(selected, scores):
+        for candidate, score in zip(selected, scores, strict=True):
             if score >= threshold:
                 result["matches"].append({
                     "proposal_id": candidate["id"],

@@ -1,5 +1,5 @@
-from decimal import Decimal
 import os
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -28,33 +28,33 @@ class BaseSecurityTestCase(TestCase):
         )
         self.coop_a = StakeholderUser.objects.create_user(
             username="citizen_a",
-            password="x",
+            password="x",  # nosec B106 # dummy password for test user
             role=StakeholderUser.Role.COOP_MEMBER,
             municipality=self.city_a,
             residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         self.coop_b = StakeholderUser.objects.create_user(
             username="citizen_b",
-            password="x",
+            password="x",  # nosec B106 # dummy password for test user
             role=StakeholderUser.Role.COOP_MEMBER,
             municipality=self.city_b,
             residency_status=StakeholderUser.ResidencyStatus.VERIFIED,
         )
         self.auditor_a = StakeholderUser.objects.create_user(
             username="auditor_a",
-            password="x",
+            password="x",  # nosec B106 # dummy password for test user
             role=StakeholderUser.Role.REGIONAL_AUDITOR,
             municipality=self.city_a,
         )
         self.auditor_b = StakeholderUser.objects.create_user(
             username="auditor_b",
-            password="x",
+            password="x",  # nosec B106 # dummy password for test user
             role=StakeholderUser.Role.REGIONAL_AUDITOR,
             municipality=self.city_b,
         )
         self.national = StakeholderUser.objects.create_user(
             username="national_admin",
-            password="x",
+            password="x",  # nosec B106 # dummy password for test user
             role=StakeholderUser.Role.NATIONAL_ADMIN,
         )
 
@@ -100,7 +100,7 @@ class ExternalContextSecurityTests(BaseSecurityTestCase):
         for configured in ("", "  ", "change-me-in-production", "replace-with-shared-webhook-secret"):
             with self.subTest(configured=configured):
                 with patch.dict(os.environ, {"N8N_SHARED_SECRET": configured}, clear=False):
-                    anonymous_response = client.post(self.url, body, format="json", HTTP_X_N8N_SECRET="")
+                    anonymous_response = client.post(self.url, body, format="json", HTTP_X_N8N_SECRET="")  # nosec B106 # deliberately empty test header value
                     # Even an authenticated user cannot turn POST into a non-webhook bypass.
                     authenticated_client = APIClient()
                     authenticated_client.force_authenticate(user=self.coop_a)
@@ -113,9 +113,9 @@ class ExternalContextSecurityTests(BaseSecurityTestCase):
     def test_post_with_non_ascii_header_returns_403_not_500(self):
         client = APIClient()
         body = {"source": "n8n", "governorate": "Kasserine", "municipality_code": "sbeitla", "payload": {}}
-        with patch.dict(os.environ, {"N8N_SHARED_SECRET": "real-test-secret"}, clear=False):
+        with patch.dict(os.environ, {"N8N_SHARED_SECRET": "real-test-secret"}, clear=False):  # nosec B105 # dummy test-only webhook secret
             response = client.post(
-                self.url, body, format="json", HTTP_X_N8N_SECRET="wrong-sécret",
+                self.url, body, format="json", HTTP_X_N8N_SECRET="wrong-sécret",  # nosec B106 # deliberately wrong test value
             )
         self.assertEqual(response.status_code, 403)
 
@@ -127,9 +127,9 @@ class ExternalContextSecurityTests(BaseSecurityTestCase):
             "municipality_code": "sbeitla",
             "payload": {"rain": 5},
         }
-        with patch.dict(os.environ, {"N8N_SHARED_SECRET": "real-test-secret"}, clear=False):
+        with patch.dict(os.environ, {"N8N_SHARED_SECRET": "real-test-secret"}, clear=False):  # nosec B105 # dummy test-only webhook secret
             missing = client.post(self.url, body, format="json")
-            wrong = client.post(self.url, body, format="json", HTTP_X_N8N_SECRET="wrong")
+            wrong = client.post(self.url, body, format="json", HTTP_X_N8N_SECRET="wrong")  # nosec B106 # deliberately wrong test value
         self.assertEqual(missing.status_code, 403)
         self.assertEqual(wrong.status_code, 403)
         self.assertEqual(ExternalContextEvent.objects.count(), 2)
@@ -142,10 +142,11 @@ class ExternalContextSecurityTests(BaseSecurityTestCase):
             "municipality_code": "sbeitla",
             "payload": {"rain": 5},
         }
-        with patch.dict(os.environ, {"N8N_SHARED_SECRET": "real-test-secret"}, clear=False), \
+        env = {"N8N_SHARED_SECRET": "real-test-secret"}  # nosec B105 # dummy test-only webhook secret
+        with patch.dict(os.environ, env, clear=False), \
                 patch("tunisovereign_core.api_v1_extra.broadcast_live_event") as broadcast:
             response = client.post(
-                self.url, body, format="json", HTTP_X_N8N_SECRET="real-test-secret",
+                self.url, body, format="json", HTTP_X_N8N_SECRET="real-test-secret",  # nosec B106 # dummy test-only webhook secret
             )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(ExternalContextEvent.objects.count(), 3)

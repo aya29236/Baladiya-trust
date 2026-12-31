@@ -10,12 +10,12 @@ must use ``compute_commitment`` below; do not implement a second commitment
 formula anywhere else.
 """
 
-from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
 import json
 import re
 import secrets
+from decimal import Decimal, InvalidOperation
 
 COMMITMENT_VERSION = "v1"
 COMMITMENT_SCHEME = "SHA-256 salted hash commitment"

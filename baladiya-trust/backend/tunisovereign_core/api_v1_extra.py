@@ -4,8 +4,8 @@ import hmac
 import json
 import logging
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from uuid import uuid4
 
 from django.http import StreamingHttpResponse
@@ -26,9 +26,8 @@ from .models import (
     CitizenProposal,
     ExternalContextEvent,
     Milestone,
-    MunicipalTelemetryReading,
     Municipality,
-    OnChainCommitmentReceipt,
+    MunicipalTelemetryReading,
     StakeholderUser,
 )
 from .policies import (

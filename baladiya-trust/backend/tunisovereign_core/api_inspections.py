@@ -1,5 +1,4 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
-
 from rest_framework import permissions, serializers, viewsets
 
 from .models import InspectionReport, Milestone, StakeholderUser

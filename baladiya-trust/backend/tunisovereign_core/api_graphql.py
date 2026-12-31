@@ -4,25 +4,23 @@ from collections import defaultdict
 
 import strawberry
 from asgiref.sync import async_to_sync, sync_to_async
-from strawberry.dataloader import DataLoader
-from strawberry.types import Info
-
 from rest_framework import permissions, serializers
 from rest_framework.decorators import (
-    api_view, authentication_classes, permission_classes,
+    api_view,
+    authentication_classes,
+    permission_classes,
 )
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from strawberry.dataloader import DataLoader
+from strawberry.types import Info
 
 from .models import (
-    AgentLoopExecution,
-    AnomalyAndForecastEvent,
     BudgetEnvelope,
     CitizenProposal,
     Milestone,
     Municipality,
-    OnChainCommitmentReceipt,
     QuadraticVote,
     StakeholderUser,
     WorksProject,
